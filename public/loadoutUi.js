@@ -4,7 +4,26 @@
   const SLOT_LABELS = {primary:'Primary',sidearm:'Sidearm',...armor.SLOT_NAMES};
   const ALL_SLOTS = ['primary','sidearm',...armor.SLOTS];
   const PRIMARY_ORDER = ['autoRifle','miniGun','sniper','shotgun'];
+  const HOVER_HANDOFF_MS = 200;
+  const HOVER_SETTLE_MS = 75;
   const number = value => new Intl.NumberFormat().format(value);
+
+  function pointerPosition(event) {
+    return event?.pointerType !== 'touch' && Number.isFinite(event?.clientX) && Number.isFinite(event.clientY)
+      ? [event.clientX,event.clientY] : null;
+  }
+
+  function handoffTriangle(origin, rect) {
+    const [x,y] = origin;
+    // Use the near edge. A stacked panel can be reached vertically too.
+    const edge = x < rect.left ? [0,rect.left,rect.top,rect.bottom] :
+      x > rect.right ? [0,rect.right,rect.top,rect.bottom] :
+      y < rect.top ? [1,rect.top,rect.left,rect.right] :
+      y > rect.bottom ? [1,rect.bottom,rect.left,rect.right] : null;
+    if(!edge)return null;
+    const [axis,value,min,max]=edge;
+    return {origin,axis,span:value-origin[axis],min:min-12,max:max+12,progress:0};
+  }
 
   // One inventory entry represents the actual weapon + finish, or an owned
   // armor roll. Each locked armor entry purchases only that slot's piece.
@@ -48,7 +67,8 @@
     const picker = byId('gear-picker'), grid = byId('gear-grid'), popup = byId('gear-popover');
     const status = byId('loadout-status'), statline = byId('loadout-statline');
     const slotButtons = new Map(), tileButtons = new Map();
-    let activeSlot = null, inspected = null, busy = false, closeTimer, previewTimer;
+    let activeSlot = null, inspected = null, pinned = false, busy = false, closeTimer;
+    let hoverTimer, pendingHover, handoff, lastPointer, purchaseFeedback;
     let keyboard = false, ignoreFocus = false, lastPointerType = 'mouse', generation = 0;
     const el = (tag, className='', text) => {
       const node = doc.createElement(tag); node.className = className;
@@ -85,20 +105,88 @@
     function thumbnails(scope) { scope.dispatchEvent(new win.CustomEvent('loadout:thumbnails',{bubbles:true,detail:{root:scope}})); }
     const choices = slot => loadoutItems(getUser(),slot,weapons,skins);
     const equipped = slot => equippedItem(getUser(),slot,getPrimary(),weapons,skins);
+    const detailBody=el('div','gear-popover-body');
+    const detailFooter=el('footer','gear-popover-footer');
+    const detailAction=el('button','gear-item-action');detailAction.type='button';
+    detailAction.addEventListener('click',()=>{
+      if(inspected)return inspected.owned?equip(inspected):purchase(inspected);
+    });
+    const detailCost=el('span','gear-cost-note');
+    const detailStatus=el('span','gear-purchase-status');detailStatus.setAttribute('role','status');
+    const detailFeedback=el('div','gear-action-feedback');detailFeedback.append(detailCost,detailStatus);
+    detailFooter.append(detailAction,detailFeedback);
+    const dismiss=el('button','gear-popover-close','×');dismiss.type='button';dismiss.setAttribute('aria-label','Close item details');
+    dismiss.addEventListener('click',()=>{
+      const tile=tileButtons.get(inspected?.id);
+      hideDetails();ignoreFocus=true;tile?.focus();ignoreFocus=false;
+    });
+    popup.append(dismiss,detailBody,detailFooter);
+
     function say(message, error=false) { status.textContent = message; status.classList.toggle('is-error',error); }
-    function keepOpen() { win.clearTimeout(closeTimer); }
+    function keepOpen() { win.clearTimeout(closeTimer);closeTimer=undefined; }
     function inControls(target) { return root.contains(target) && !!target?.closest?.('.equipment-rail, .gear-picker, .gear-popover'); }
-    function scheduleClose() {
+    function scheduleClose(delay=80) {
       keepOpen(); closeTimer = win.setTimeout(() => {
-        if (!(keyboard && inControls(doc.activeElement))) close();
-      },80);
+        closeTimer=undefined;
+        if (!pinned && !(keyboard && inControls(doc.activeElement))) close();
+      },delay);
+    }
+    function cancelHover(node) {
+      if(node && pendingHover?.node!==node)return;
+      win.clearTimeout(hoverTimer);pendingHover=null;
+    }
+    function startHandoff(event,panel) {
+      const point=pointerPosition(event);
+      if(!point||panel.hidden||handoff?.panel===panel)return;
+      const triangle=handoffTriangle(lastPointer||point,panel.getBoundingClientRect());
+      handoff=triangle?{...triangle,panel,until:win.performance.now()+HOVER_HANDOFF_MS}:null;
+    }
+    function followHandoff(event) {
+      if(!handoff)return false;
+      const point=pointerPosition(event);
+      const {origin,axis,span,min,max,progress,until}=handoff;
+      if(point&&win.performance.now()<until) {
+        const advance=(point[axis]-origin[axis])*Math.sign(span);
+        const fraction=advance/Math.abs(span);
+        const cross=point[1-axis]-origin[1-axis];
+        if(advance>=progress-1 && fraction>=0 && fraction<=1 &&
+          cross>=(min-origin[1-axis])*fraction-2 && cross<=(max-origin[1-axis])*fraction+2) {
+          handoff.progress=Math.max(progress,advance);
+          return true;
+        }
+      }
+      handoff=null;
+      return false;
+    }
+    function handoffDelay() {
+      return Math.max(0,handoff.until-win.performance.now());
+    }
+    function queueHover(delay) {
+      win.clearTimeout(hoverTimer);
+      hoverTimer=win.setTimeout(()=>{
+        const next=pendingHover;
+        pendingHover=null;handoff=null;
+        next?.show();
+      },delay);
+    }
+    function requestHover(node,event,show,delay) {
+      keepOpen();cancelHover();
+      const crossing=followHandoff(event);
+      if(!crossing&&!delay){show();return;}
+      pendingHover={node,show};
+      queueHover(crossing?Math.min(HOVER_SETTLE_MS,handoffDelay()):delay);
+    }
+    function leaveToward(event,panel) {
+      if(panel?.contains(event.relatedTarget))return;
+      if(panel)startHandoff(event,panel);
+      scheduleClose(followHandoff(event)?handoffDelay():80);
     }
     function hideDetails() {
-      win.clearTimeout(previewTimer); inspected = null; popup.hidden = true;
+      cancelHover();handoff=null;inspected = null; pinned = false; popup.hidden = true;
       for (const tile of tileButtons.values()) tile.classList.remove('is-previewed');
     }
     function close(restoreFocus=false) {
-      keepOpen(); const previous = activeSlot; activeSlot = null;
+      keepOpen(); const previous = activeSlot; activeSlot = null;lastPointer=null;
       picker.hidden = true; picker.classList.remove('is-open'); hideDetails();
       for (const button of slotButtons.values()) button.setAttribute('aria-expanded','false');
       if (restoreFocus && previous) { ignoreFocus = true; slotButtons.get(previous).focus(); ignoreFocus = false; }
@@ -106,24 +194,27 @@
     function positionPicker() {
       if (!activeSlot) return;
       const rect = slotButtons.get(activeSlot).getBoundingClientRect(), right = armor.SLOTS.includes(activeSlot);
-      const width = picker.offsetWidth, height = picker.offsetHeight;
+      const width = picker.offsetWidth, detailWidth = Math.min(popup.offsetWidth||284,win.innerWidth-24);
       const x = right ? rect.left-width-12 : rect.right+12;
-      picker.style.left = `${Math.max(12,Math.min(win.innerWidth-width-12,x))}px`;
-      picker.style.top = `${Math.max(12,Math.min(win.innerHeight-height-12,rect.top-34))}px`;
+      const left = Math.max(12,Math.min(win.innerWidth-width-12,x));
+      const before=left-detailWidth-12, after=left+width+12;
+      let detailX=right?before:after;
+      if(detailX<12||detailX+detailWidth>win.innerWidth-12)detailX=right?after:before;
+      const stacked=win.innerWidth<660||detailX<12||detailX+detailWidth>win.innerWidth-12;
+      picker.classList.toggle('is-stacked',stacked);
+      popup.classList.toggle('is-stacked',stacked);
+      picker.style.left = `${stacked?(win.innerWidth-width)/2:left}px`;
+      picker.style.top = `${stacked?12:Math.max(12,Math.min(win.innerHeight-picker.offsetHeight-12,rect.top-34))}px`;
       picker.style.setProperty('--roll-from',right?'6px':'-6px');
       picker.style.setProperty('--roll-origin',right?'right center':'left center');
+      popup.style.left = `${stacked?(win.innerWidth-detailWidth)/2:detailX}px`;
+      positionDetails();
     }
     function positionDetails() {
       if (popup.hidden) return;
-      const rect = picker.getBoundingClientRect(), width = popup.offsetWidth, height = popup.offsetHeight;
-      const right = armor.SLOTS.includes(activeSlot);
-      let x = right ? rect.left-width-12 : rect.right+12;
-      if (x < 12 || x+width > win.innerWidth-12) x = right ? rect.right+12 : rect.left-width-12;
-      // On small screens details become a tappable card at the bottom. Desktop
-      // cards sit beside the inventory and never intercept its item squares.
-      const narrow = win.innerWidth < 660 || x < 12 || x+width > win.innerWidth-12;
-      popup.style.left = `${narrow ? (win.innerWidth-width)/2 : Math.max(12,Math.min(win.innerWidth-width-12,x))}px`;
-      popup.style.top = `${narrow ? Math.max(12,win.innerHeight-height-12) : Math.max(12,Math.min(win.innerHeight-height-12,rect.top))}px`;
+      const bottom=win.innerHeight-popup.offsetHeight-12;
+      const top=Number.parseFloat(picker.style.top);
+      popup.style.top = `${Math.max(12,popup.classList.contains('is-stacked')?bottom:Math.min(bottom,top))}px`;
     }
     function renderSlots() {
       for (const [slot,button] of slotButtons) {
@@ -148,6 +239,7 @@
     }
     function renderGrid() {
       if (!activeSlot) return;
+      cancelHover();handoff=null;
       const focusId = doc.activeElement?.dataset?.itemId;
       grid.replaceChildren(); tileButtons.clear();
       const current = equipped(activeSlot);
@@ -186,16 +278,22 @@
           button.append(mark);
         }
         button.addEventListener('pointerenter',event=>{
-          if(event.pointerType==='touch')return;
-          keyboard=false;keepOpen();win.clearTimeout(previewTimer);
-          previewTimer=win.setTimeout(()=>showDetails(item),30);
+          if(event.pointerType==='touch'||pinned)return;
+          keyboard=false;requestHover(button,event,()=>showDetails(item),30);
         });
-        button.addEventListener('pointerleave',()=>win.clearTimeout(previewTimer));
-        button.addEventListener('focus',()=>{if(keyboard&&!ignoreFocus)showDetails(item);});
+        button.addEventListener('pointerleave',event=>{
+          cancelHover(button);
+          if(!pinned&&inspected?.id===item.id)startHandoff(event,popup);
+        });
+        button.addEventListener('focus',()=>{
+          if(keyboard&&!ignoreFocus){cancelHover();handoff=null;pinned=false;showDetails(item);}
+        });
         button.addEventListener('pointerdown',event=>{lastPointerType=event.pointerType;});
         button.addEventListener('click',()=>{
-          keepOpen();
-          if(!item.owned || lastPointerType==='touch'){showDetails(item);return;}
+          keepOpen();cancelHover();handoff=null;
+          if(!item.owned || lastPointerType==='touch'){
+            pinned=true;showDetails(item);return;
+          }
           return equip(item);
         });
         button.addEventListener('keydown',event=>{
@@ -217,7 +315,7 @@
     }
     function open(slot, focusGrid=false) {
       if(!getUser())return;
-      keepOpen();
+      keepOpen();cancelHover();handoff=null;
       if(activeSlot!==slot){hideDetails();activeSlot=slot;renderGrid();}
       byId('gear-picker-title').textContent=SLOT_LABELS[slot];
       for(const [key,button] of slotButtons)button.setAttribute('aria-expanded',String(key===slot));
@@ -227,11 +325,11 @@
     }
     function showDetails(item) {
       if(!activeSlot || item.slot!==activeSlot)return;
-      inspected=item;popup.replaceChildren();popup.hidden=false;
+      const opening=popup.hidden;
+      const changedItem=inspected?.id!==item.id;
+      inspected=item;popup.hidden=false;
       popup.classList.toggle('is-exotic',item.rarity==='exotic');
       for(const [id,button] of tileButtons)button.classList.toggle('is-previewed',id===item.id);
-      const dismiss=el('button','gear-popover-close','×');dismiss.type='button';dismiss.setAttribute('aria-label','Close item details');
-      dismiss.addEventListener('click',()=>{const tile=tileButtons.get(inspected?.id);hideDetails();ignoreFocus=true;tile?.focus();ignoreFocus=false;});
       const preview=el('div','gear-preview-art');preview.append(artwork(item));
       const copy=el('div','gear-popover-copy');
       const title=el('h3','',item.name);title.id='gear-item-name';popup.setAttribute('aria-labelledby',title.id);
@@ -252,13 +350,25 @@
         const rollsStats=Object.values(item.ranges||{}).some(([low,high])=>low!==high);
         copy.append(statRows,el('p','gear-item-note',item.owned?'Bonuses apply in PvE and perk-enabled PvP. Changes apply next match.':item.rarity==='exotic'?'One exotic armor piece at a time. Bonuses apply in PvE and perk-enabled PvP.':`Unlocks this piece. ${rollsStats?'Stats roll once when purchased.':'Fixed stat bonuses.'} Bonuses apply in PvE and perk-enabled PvP.`));
       }
-      const isCurrent=equipped(activeSlot)?.id===item.id;
-      const afford=(getUser()?.currencies?.Coins||0)>=item.price;
-      const action=el('button','gear-item-action',item.owned?(isCurrent?'Equipped':item.kind==='none'?'Unequip':'Equip'): `Buy ${number(item.price)} Coins`);
-      action.type='button';action.disabled=busy || isCurrent || (!item.owned&&!afford);
-      action.addEventListener('click',()=>item.owned?equip(item):purchase(item));copy.append(action);
-      if(!item.owned&&!afford)copy.append(el('span','gear-cost-note',`${number(item.price-(getUser()?.currencies?.Coins||0))} more Coins needed`));
-      popup.append(dismiss,preview,copy);positionDetails();thumbnails(popup);
+      detailBody.replaceChildren(preview,copy);
+      if(changedItem)detailBody.scrollTop=0;
+      if(opening)positionDetails();
+      updateBalance();thumbnails(detailBody);
+    }
+    function updateBalance() {
+      if(!inspected)return;
+      const item=inspected;
+      const isCurrent=equipped(item.slot)?.id===item.id;
+      const missing=item.owned?0:Math.max(0,item.price-(getUser()?.currencies?.Coins||0));
+      const feedback=purchaseFeedback?.key===item.key?purchaseFeedback:null;
+      detailAction.textContent=feedback?.pending?'Purchasing…':item.owned?
+        (isCurrent?'Equipped':item.kind==='none'?'Unequip':'Equip'):`Buy ${number(item.price)} Coins`;
+      detailAction.disabled=busy||isCurrent||missing>0;
+      detailCost.textContent=missing>0?`${number(missing)} more Coins needed`:'';
+      detailCost.hidden=missing===0;
+      detailStatus.textContent=feedback?.message||'';
+      detailStatus.classList.toggle('is-error',feedback?.error===true);
+      detailStatus.hidden=!feedback?.message;
     }
     function fly(art, from, to) {
       if(!art || !from.width || !to.width)return;
@@ -277,7 +387,7 @@
       const token=generation,slot=slotButtons.get(item.slot);
       const source=tileButtons.get(item.id),from=source?.getBoundingClientRect(),target=slot.getBoundingClientRect();
       const newArt=source?.querySelector('.gear-art')?.cloneNode(true);
-      busy=true;root.setAttribute('aria-busy','true');say('Equipping…');if(inspected)showDetails(inspected);
+      busy=true;root.setAttribute('aria-busy','true');say('Equipping…');updateBalance();
       try {
         await onEquip(item);
         if(token!==generation)return;
@@ -289,24 +399,35 @@
           slot.classList.remove('is-swapping');
         }
       } catch(error) { if(token===generation)say(error.message||'Could not equip. Try again.',true); }
-      finally { busy=false;root.removeAttribute('aria-busy');if(inspected)showDetails(inspected); }
+      finally { busy=false;root.removeAttribute('aria-busy');updateBalance(); }
     }
     async function purchase(item) {
-      if(busy || item.owned || (getUser()?.currencies?.Coins||0)<item.price)return;
-      const token=generation;busy=true;root.setAttribute('aria-busy','true');say('Purchasing…');showDetails(item);
+      if(busy||item.owned)return;
+      if((getUser()?.currencies?.Coins||0)<item.price){updateBalance();return;}
+      const token=generation;
+      keepOpen();cancelHover();handoff=null;pinned=true;
+      purchaseFeedback={key:item.key,pending:true};
+      busy=true;root.setAttribute('aria-busy','true');say('Purchasing…');updateBalance();
       try {
         await onPurchase(item);if(token!==generation)return;
-        render();say(`${item.name} unlocked`);
         const purchased=choices(item.slot).find(value=>value.key===item.key&&value.owned);
-        if(purchased && activeSlot===item.slot)showDetails(purchased);
-      } catch(error) {if(token===generation)say(error.message||'Purchase failed. Try again.',true);}
-      finally {busy=false;root.removeAttribute('aria-busy');if(inspected)showDetails(inspected);}
+        if(!purchased)throw new Error('Could not confirm the purchase. Try again.');
+        purchaseFeedback={key:item.key,message:`${item.name} unlocked`};
+        render();say(purchaseFeedback.message);
+      } catch(error) {
+        if(token===generation) {
+          purchaseFeedback={key:item.key,error:true,message:error.message||'Purchase failed. Try again.'};
+          say(purchaseFeedback.message,true);
+        }
+      } finally {busy=false;root.removeAttribute('aria-busy');updateBalance();}
     }
     function render() {
       const previous=inspected;renderSlots();
       if(activeSlot) {
         renderGrid();positionPicker();
-        if(previous){const next=choices(activeSlot).find(item=>item.id===previous.id)||choices(activeSlot).find(item=>item.key===previous.key);if(next)showDetails(next);else hideDetails();}
+        if(previous){const items=choices(activeSlot);
+          const next=items.find(item=>item.id===previous.id)||items.find(item=>item.key===previous.key);
+          if(next)showDetails(next);else hideDetails();}
       }
     }
     for(const side of ['weapons','armor']) {
@@ -315,26 +436,54 @@
         const wrap=el('div','equipment-slot-wrap'),button=el('button','equipment-slot');
         button.type='button';button.dataset.slot=slot;button.setAttribute('aria-expanded','false');button.setAttribute('aria-controls','gear-picker');
         wrap.append(button,el('span','equipment-slot-label',SLOT_LABELS[slot]));rail.append(wrap);slotButtons.set(slot,button);
-        wrap.addEventListener('pointerenter',event=>{if(event.pointerType!=='touch'){keyboard=false;open(slot);}});
-        wrap.addEventListener('pointerleave',scheduleClose);
+        wrap.addEventListener('pointerenter',event=>{
+          if(event.pointerType!=='touch'&&(!pinned||activeSlot!==slot)) {
+            keyboard=false;requestHover(wrap,event,()=>open(slot),0);
+          }
+        });
+        wrap.addEventListener('pointerleave',event=>{
+          cancelHover(wrap);
+          if(activeSlot===slot)leaveToward(event,picker);
+        });
         button.addEventListener('focus',()=>{if(!ignoreFocus&&keyboard)open(slot);});
         button.addEventListener('click',()=>open(slot,keyboard));
         button.addEventListener('keydown',event=>{if(['ArrowRight','ArrowLeft','ArrowDown'].includes(event.key)){event.preventDefault();keyboard=true;open(slot,true);}});
       }
     }
     for(const panel of [picker,popup]) {
-      panel.addEventListener('pointerenter',keepOpen);panel.addEventListener('pointerleave',scheduleClose);
-      panel.addEventListener('focusin',()=>{if(keyboard)keepOpen();});panel.addEventListener('focusout',scheduleClose);
+      panel.addEventListener('pointerenter',()=>{keepOpen();cancelHover();handoff=null;});
+      panel.addEventListener('focusin',()=>{if(keyboard)keepOpen();});
+      panel.addEventListener('focusout',event=>{if(keyboard&&!inControls(event.relatedTarget))scheduleClose();});
     }
+    picker.addEventListener('pointerleave',event=>leaveToward(event,popup));
+    popup.addEventListener('pointerleave',event=>leaveToward(event,picker));
+    popup.addEventListener('pointerdown',keepOpen);
+    doc.addEventListener('pointermove',event=>{
+      if(!activeSlot)return;
+      lastPointer=pointerPosition(event);
+      if(!handoff)return;
+      const progress=handoff.progress;
+      const remaining=handoffDelay();
+      if(!followHandoff(event)) {
+        if(pendingHover)queueHover(0);
+        if(closeTimer!==undefined)scheduleClose(Math.min(80,remaining));
+      } else if(pendingHover&&handoff.progress>progress+1) {
+        // A deliberate pause selects the hovered tile, even inside the triangle.
+        queueHover(Math.min(HOVER_SETTLE_MS,handoffDelay()));
+      }
+    });
     byId('gear-picker-close').addEventListener('click',()=>close(true));
     doc.addEventListener('keydown',event=>{
-      if(event.key==='Tab'){keyboard=true;lastPointerType='keyboard';}
+      if(event.key==='Tab'){keyboard=true;lastPointerType='keyboard';cancelHover();handoff=null;}
       if(event.key==='Escape'&&activeSlot){event.preventDefault();close(true);}
     });
-    doc.addEventListener('pointerdown',event=>{keyboard=false;if(activeSlot&&!inControls(event.target))close();});
-    win.addEventListener('resize',()=>{positionPicker();positionDetails();});
+    doc.addEventListener('pointerdown',event=>{
+      keyboard=false;cancelHover();handoff=null;
+      if(activeSlot&&!inControls(event.target))close();
+    });
+    win.addEventListener('resize',()=>{cancelHover();handoff=null;positionPicker();});
     win.addEventListener('scroll',event=>{if(activeSlot&&!picker.contains(event.target)&&!popup.contains(event.target))close();},true);
-    return {render,close,clear(){generation++;close();say('');},appearance:()=>armor.appearance(armor.equippedItems(getUser()?.armor))};
+    return {render,updateBalance,close,clear(){generation++;purchaseFeedback=null;close();say('');},appearance:()=>armor.appearance(armor.equippedItems(getUser()?.armor))};
   }
   global.createLoadoutUI=createLoadoutUI;
   if(typeof module!=='undefined'&&module.exports)module.exports={createLoadoutUI,loadoutItems,equippedItem,SLOT_LABELS,ALL_SLOTS};

@@ -62,15 +62,15 @@ earlier whole-set purchases remain owned.
 | --- | --- | --- | --- |
 | Bastion | 4,000 | Porcelain and copper | Fixed +10 HP, +0.125 HP/s regeneration |
 | Lifeline | 3,000 | Jade and ivory | Fixed +3 HP, +1 HP/s regeneration |
-| Vector | 3,750 | Satin cobalt alloy, cyan inserts, ice-blue visor | Fixed +5% movement, +2% firing rate |
+| Vector | 3,750 | Satin cobalt alloy, cyan inserts, ice-blue visor | Fixed +3.5% movement, +2% firing rate |
 | Slipstream (exotic boots only) | 20,000 | Ceramic thrusters | +1.5–2.5% movement, +5–8% grenade charge speed, air dash |
 | Quartermaster (exotic helmet only) | 30,000 | Satin silver shell, charcoal hardware, muted amber accents and side canisters | Full grenade refill every 30 seconds in PvE |
 
 Bastion has fixed stats, including previously purchased pieces: the full set gives
 141 maximum health and 5.5 HP/s regeneration before room buffs. Lifeline is also
 fixed, including previously purchased pieces: its full set gives 113 maximum
-health and 9 HP/s regeneration. Vector gives fixed +5% movement and +2% firing
-rate per piece (+20% movement and +8% firing rate for the full set), including
+health and 9 HP/s regeneration. Vector gives fixed +3.5% movement and +2% firing
+rate per piece (+14% movement and +8% firing rate for the full set), including
 older purchases. Its previous grenade-charge bonus is removed. The firing bonus
 shortens weapon cooldowns and shotgun reloads, and multiplies with rapid-fire rooms.
 Slipstream's stats roll once within their displayed ranges. Combined bonuses cap

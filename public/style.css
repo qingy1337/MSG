@@ -624,6 +624,10 @@ button:disabled,
     font-size: 13px;
     color: var(--text-muted);
 }
+.shop-card-status { margin: 0; font-size: 12px; color: #32785e; }
+.shop-card-status:empty { display: none; }
+.shop-card-status.is-error { color: #a44b39; }
+.shop-price .coin-icon[hidden] { display: none; }
 
 .shop-content {
     padding-right: 4px;

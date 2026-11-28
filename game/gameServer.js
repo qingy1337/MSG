@@ -73,7 +73,6 @@ const colors = [
 
 const MAX_HEALTH = 101;
 const AFTERBURN_DAMAGE_TO_CHARGE = 500;
-const CLOUDBREAK_TRIGGER_METRES = 9;
 const CLOUDBREAK_JUMP_METRES = 5;
 const CLOUDBREAK_JUMP_DAMAGE = [7,4];
 const WEAPON_DAMAGE = {
@@ -714,7 +713,6 @@ function createGameServer(io, options = {}) {
   }
 
   function cloudbreakChain(player,shot) {
-    if(Math.hypot((shot.endX-shot.x)*.05,(shot.endY-shot.y)*.05,shot.endHeight-shot.height)>CLOUDBREAK_TRIGGER_METRES)return;
     const visited=new Set([player.id,shot.targetId]);
     const roofs=[gameMap.elevator,gameMap.arrivalElevator].filter(Boolean)
       .map(e=>({...e,bottom:e.ceiling,top:e.ceiling+.12}));

@@ -116,22 +116,22 @@ test('equipping requires an owned item in the right slot and stats are capped',(
   items.equipArmor(user,'helmet',null);assert.equal(items.armorLoadout(user).armorAppearance.helmet,undefined);
 });
 
-test('Vector guarantees five percent speed per piece, including previously purchased rolls',()=>{
+test('Vector guarantees 3.5 percent speed per piece, including previously purchased gear',()=>{
   const user={currencies:{Coins:5000},armor:{items:[{id:'old-vector',key:'vector_chest',
-    stats:{speed:1.6,charge:5.1},acquiredAt:123}],equipped:{chest:'old-vector'}}};
+    stats:{speed:4,fireRate:2,charge:5.1},acquiredAt:123}],equipped:{chest:'old-vector'}}};
   for(let i=0;i<3;i++)items.ensureUserArmor(user);
   assert.deepEqual(user.armor.items[0],{id:'old-vector',key:'vector_chest',
-    stats:{speed:5,fireRate:2},acquiredAt:123});
+    stats:{speed:3.5,fireRate:2},acquiredAt:123});
   assert.equal(user.currencies.Coins,5000);assert.equal(user.armor.equipped.chest,'old-vector');
   for(const roll of [0,.5,1]) {
     const pieces=armor.SLOTS.map(slot=>items.makeItem(`vector_${slot}`,{random:()=>roll}));
-    assert.ok(pieces.every(piece=>piece.stats.speed===5));
-    assert.equal(armor.statsForItems(pieces).speed,20);
+    assert.ok(pieces.every(piece=>piece.stats.speed===3.5));
+    assert.equal(armor.statsForItems(pieces).speed,14);
     assert.equal(armor.statsForItems(pieces).fireRate,8);
     assert.equal(armor.statsForItems(pieces).charge,0);
     const p={alive:true,x:200,y:200,height:0,groundHeight:0,armorStats:armor.statsForItems(pieces)};
     movement.applyMovementInput(p,{dx:1,dy:0,dt:.05},{width:1000,height:1000,ceiling:10,mode:'pve',terrain:[]},[],1000);
-    assert.ok(Math.abs(p.x-210.2)<1e-9,'the full set moves at 120% of the normal speed');
+    assert.ok(Math.abs(p.x-209.69)<1e-9,'the full set moves at 114% of the normal speed');
   }
 });
 
@@ -160,7 +160,9 @@ test('purchase API validates ownership and funds, ignores forged prices, and cha
   assert.equal(user.currencies.Coins,3250);
   assert.equal((await post('purchase',{itemKey:'lifeline_chest'})).status,200);
   assert.equal(user.currencies.Coins,250);
-  assert.equal((await post('purchase',{itemKey:'bastion_chest'})).status,400);
+  const declined=await post('purchase',{itemKey:'bastion_chest'});
+  assert.equal(declined.status,400);
+  assert.deepEqual(await declined.json(),{error:'Not enough Coins.',currencies:{Coins:250}});
   assert.equal(user.currencies.Coins,250);assert.equal(user.armor.items.length,3);
   for(const item of user.armor.items)assert.equal((await post('equip',{slot:armor.CATALOG[item.key].slot,itemId:item.id})).status,200);
   const disk=JSON.parse(fs.readFileSync(path.join(dataDir,'users.json'),'utf8')).find(saved=>saved.username===user.username);
@@ -323,7 +325,7 @@ test('perk-enabled PvP applies armor health and healing, timed refills, and fast
   assert.equal(frame.grenades,3,'refill reaches the HUD even while both players stand still');
   assert.equal(frame.grenadeRefillAt,f.now+30000);
   p.weapon='shotgun';p.lastShotAt=0;
-  f.handlers.shoot({angle:0,pitch:0});f.handlers.shoot({angle:0,pitch:0});
+  f.handlers.shoot({angle:0,pitch:0});f.advance(200/1.06);f.handlers.shoot({angle:0,pitch:0});
   assert.ok(Math.abs(p.shotgunReloadUntil-f.now-1000/1.06)<.001);
   assert.equal(armor.weaponInterval(1000,p.armorStats,initial.map,true),1000/1.06,'PvE floor buffs stay disabled');
 });
@@ -333,7 +335,7 @@ test('perk-enabled PvP shares movement and Slipstream dash rules with client pre
   f.game.gameWalls.length=0;f.game.gameMap.terrain=[];
   Object.assign(p,{x:300,y:300,height:0,groundHeight:0});
   f.handlers.playerUpdate({angle:0,inputs:[{seq:1,epoch:0,dx:1,dy:0,dt:.05}]});
-  assert.ok(Math.abs(p.x-(300+8.5*1.175))<1e-8);
+  assert.ok(Math.abs(p.x-(300+8.5*1.13))<1e-8);
   f.handlers.jump();
   f.advance(130);
   const predicted={...p};

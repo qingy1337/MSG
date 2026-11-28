@@ -13,6 +13,7 @@ const dataDir=fs.mkdtempSync(path.join(os.tmpdir(),'blocks-loadout-'));
 process.env.DATA_DIR=dataDir;
 const {default:store}=await import('../lib/userStore.js');
 const {default:routes}=await import('../routes/authRoutes.js');
+const {createShopRoutes}=await import('../routes/shopRoutes.js');
 after(()=>{store.saveUsers();fs.rmSync(dataDir,{recursive:true,force:true});});
 
 test('weapon + finish save atomically; locked/mismatched equipment cannot partially change the account',async t=>{
@@ -41,6 +42,31 @@ test('weapon + finish save atomically; locked/mismatched equipment cannot partia
   assert.equal((await post({playerColor:'#abcdef'})).status,200);assert.equal(user.loadout.playerColor,'#abcdef');assert.equal(user.currencies.Coins,20000);
   const saved=JSON.parse(fs.readFileSync(path.join(dataDir,'users.json'),'utf8'));
   assert.ok(JSON.stringify(saved).includes('sniper_kintsugi'),'loadout persists to the isolated account store');
+});
+
+test('skin purchases return the current balance on rejection and charge an exact-balance purchase once',async t=>{
+  const app=express();app.use(express.json());app.use('/shop',createShopRoutes({}));
+  const listener=app.listen(0,'127.0.0.1');await new Promise(resolve=>listener.once('listening',resolve));
+  t.after(()=>new Promise(resolve=>listener.close(resolve)));
+  const skin=WEAPON_SKINS.sniper.find(item=>item.key==='sniper_kintsugi');
+  const user={username:'skin-buyer',currencies:{Coins:skin.price-1}};
+  store.usersByUsername.set(user.username,user);
+  const cookie=`${store.AUTH_COOKIE_NAME}=${encodeURIComponent(store.signAuthToken({username:user.username}))}`;
+  const buy=()=>fetch(`http://127.0.0.1:${listener.address().port}/shop/purchase`,{
+    method:'POST',headers:{'content-type':'application/json',cookie},body:JSON.stringify({skinKey:skin.key}),
+  });
+  const declined=await buy();
+  assert.equal(declined.status,400);
+  assert.deepEqual(await declined.json(),{error:'Not enough Coins.',currencies:{Coins:skin.price-1}});
+  user.currencies.Coins=skin.price;
+  const responses=await Promise.all([buy(),buy()]);
+  assert.ok(responses.every(response=>response.ok));
+  const purchases=await Promise.all(responses.map(response=>response.json()));
+  assert.equal(purchases.filter(data=>data.alreadyOwned).length,1);
+  for(const {user:buyer} of purchases) {
+    assert.equal(buyer.currencies.Coins,0);
+    assert.equal(buyer.skins.owned.filter(key=>key===skin.key).length,1);
+  }
 });
 
 test('all item thumbnails have finite, complete geometry using the same weapon factories as the character',()=>{

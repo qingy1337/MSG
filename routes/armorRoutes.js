@@ -22,7 +22,7 @@ function createArmorRoutes() {
     try {
       const result=purchaseArmor(user,req.body?.itemKey);
       saveUsers();res.json({...result,armor:publicArmor(user),currencies:{...user.currencies}});
-    } catch(error){res.status(400).json({error:error.message});}
+    } catch(error){res.status(400).json({error:error.message,currencies:{Coins:user.currencies.Coins}});}
   });
   router.post('/equip-set',(req,res)=>{
     const user=requireUser(req,res);if(!user)return;

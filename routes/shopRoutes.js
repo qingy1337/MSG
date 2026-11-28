@@ -85,7 +85,7 @@ function createShopRoutes({ io, activePlayers = [], getActivePlayers }) {
       if (currentCoins < price) {
         return res
           .status(400)
-          .json({ error: "Not enough Coins." });
+          .json({ error: "Not enough Coins.", currencies: { Coins: currentCoins } });
       }
       user.currencies.Coins = currentCoins - price;
     }

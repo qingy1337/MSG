@@ -1,6 +1,7 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
+import vm from 'node:vm';
 import armor from '../public/armor.js';
 import inventory from '../lib/armor.js';
 import loadout from '../public/loadoutUi.js';
@@ -20,10 +21,12 @@ class Element {
   }
   set textContent(text){this.replaceChildren();this._text=String(text);}
   get textContent(){return this._text+this.children.map(child=>child.textContent).join('');}
+  set innerHTML(html){assert.equal(html,'');this.replaceChildren();}
   setAttribute(name,value){this.attributes[name]=String(value);}
   getAttribute(name){return this.attributes[name];}
   removeAttribute(name){delete this.attributes[name];}
   append(...nodes){for(const node of nodes){node.remove();node.parentElement=this;this.children.push(node);}}
+  appendChild(node){this.append(node);return node;}
   replaceChildren(...nodes){for(const child of this.children)child.parentElement=null;this.children=[];this._text='';this.append(...nodes);}
   remove(){if(this.parentElement){const parent=this.parentElement;parent.children=parent.children.filter(child=>child!==this);this.parentElement=null;}}
   contains(node){return this===node||this.children.some(child=>child.contains(node));}
@@ -40,13 +43,20 @@ class Element {
   animate(frames,options){this.ownerDocument.animations.push({frames,options});return {finished:Promise.resolve()};}
   get offsetParent(){return this.hidden?null:this.parentElement;}
   get offsetWidth(){return this.classList.contains('gear-picker')?316:this.classList.contains('gear-popover')?284:76;}
-  get offsetHeight(){return this.classList.contains('gear-picker')?360:this.classList.contains('gear-popover')?400:76;}
+  get offsetHeight(){
+    const height=this.ownerDocument.defaultView.innerHeight, stacked=this.classList.contains('is-stacked');
+    const previewHeight=Math.min(392,height*.56);
+    if(this.classList.contains('gear-picker'))return stacked?Math.min(360,height-previewHeight-36):360;
+    if(this.classList.contains('gear-popover'))return stacked?previewHeight:400;
+    return 76;
+  }
   getBoundingClientRect(){const left=Number.parseFloat(this.style.left)|| (this.dataset.slot?(armor.SLOTS.includes(this.dataset.slot)?800:100):270),top=Number.parseFloat(this.style.top)||180;return {left,top,width:this.offsetWidth,height:this.offsetHeight,right:left+this.offsetWidth,bottom:top+this.offsetHeight};}
 }
 function dom() {
   const timers=new Map();let time=0,id=0;
   const document={nodes:new Map(),animations:[],handlers:{},activeElement:null};
   const win={innerWidth:1280,innerHeight:800,handlers:{},
+    performance:{now:()=>time},
     CustomEvent:class {constructor(type,props){this.type=type;Object.assign(this,props);}},
     setTimeout:(fn,delay)=>{timers.set(++id,{fn,at:time+delay});return id;},clearTimeout:id=>timers.delete(id),
     requestAnimationFrame:fn=>fn(),matchMedia:()=>({matches:false}),
@@ -66,7 +76,7 @@ function dom() {
   get('gear-picker').append(get('gear-picker-title'),get('gear-picker-close'),get('gear-grid'));
   return {document,win,root,get,advance(ms){time+=ms;for(const [key,timer] of [...timers])if(timer.at<=time){timers.delete(key);timer.fn();}}};
 }
-function setup({coins=40000,owned=true}={}) {
+function setup({coins=40000,owned=true,beforePurchase}={}) {
   const env=dom(),user={username:'test',currencies:{Coins:coins},loadout:{primaryWeapon:'autoRifle'},skins:{owned:Object.values(WEAPON_SKINS).flat().map(s=>s.key),equippedByWeapon:{autoRifle:'autoRifle_default',pistol:'pistol_default'}}};
   inventory.ensureUserArmor(user);
   if(owned){
@@ -81,7 +91,7 @@ function setup({coins=40000,owned=true}={}) {
     onEquip:async item=>{calls++;if(pending)await pending;if(reject)throw new Error('Could not save. Try again.');
       if(item.kind==='weapon'){user.skins.equippedByWeapon[item.weaponKey]=item.key;if(item.slot==='primary')user.loadout.primaryWeapon=item.weaponKey;}
       else inventory.equipArmor(user,item.slot,item.kind==='none'?null:item.id);
-    },onPurchase:async item=>{purchases++;inventory.purchaseArmor(user,item.key,{random:()=>1});},
+    },onPurchase:async item=>{purchases++;await beforePurchase?.();inventory.purchaseArmor(user,item.key,{random:()=>1});},
   });ui.render();
   const slot=key=>env.root.querySelectorAll('.equipment-slot').find(node=>node.dataset.slot===key);
   const tiles=()=>env.get('gear-grid').querySelectorAll('.gear-tile');
@@ -174,6 +184,82 @@ test('pending equip is serialized and the displayed slot changes only when the s
   assert.equal(e.slot('primary').dataset.itemId,'sniper_kintsugi');
 });
 
+test('a selected purchase stays open, reflects live coins on the same button, and can be retried',async()=>{
+  let attempt=0;
+  const e=setup({owned:false,coins:3999,beforePurchase:()=>{
+    if(++attempt===1)throw new Error('Could not confirm the request. Try again.');
+  }});
+  e.open('helmet');await e.tile('bastion_helmet').click();
+  const popover=e.get('gear-popover'), action=popover.querySelector('.gear-item-action');
+  assert.equal(action.disabled,true);
+  e.get('gear-picker').fire('pointerleave');e.advance(250);
+  assert.equal(popover.hidden,false,'the selected preview survives crossing the gap to the action');
+  e.user.currencies.Coins=4000;e.ui.updateBalance();
+  assert.equal(popover.querySelector('.gear-item-action'),action);
+  assert.equal(action.disabled,false);
+  const pending=action.click();
+  assert.equal(action.textContent,'Purchasing…');assert.equal(action.disabled,true);
+  await action.click();
+  await pending;
+  assert.equal(e.purchases(),1);
+  assert.match(popover.querySelector('.gear-purchase-status').textContent,/Try again/);
+  assert.equal(action.disabled,false);
+  await action.click();
+  assert.equal(e.purchases(),2);
+  assert.equal(e.user.currencies.Coins,0);
+  assert.equal(popover.querySelector('.gear-item-action').textContent,'Equip');
+  assert.match(popover.querySelector('.gear-purchase-status').textContent,/unlocked/);
+  e.document.fire('pointerdown',{target:e.document.body});assert.equal(popover.hidden,true);
+});
+
+test('the Armory updates visible Buy buttons on coin events and confirms or rejects on the same card',async()=>{
+  const e=dom(), handlers={};
+  e.document.documentElement=e.document.createElement('html');
+  e.document.querySelectorAll=()=>[];
+  e.win.createLoadoutUI=loadout.createLoadoutUI;
+  const skin=WEAPON_SKINS.sniper.find(s=>s.key==='sniper_kintsugi');
+  const user={username:'buyer',currencies:{Coins:skin.price-1},skins:{owned:[],equippedByWeapon:{}}};
+  const reply=(data,status=200)=>new Response(JSON.stringify(data),{status});
+  let purchases=0;
+  const fetch=async (url,options)=>{
+    if(url==='/api/me')return reply(user);
+    if(url==='/api/shop/skins')return reply({skins:[skin],currencies:user.currencies});
+    assert.equal(url,'/api/shop/purchase');
+    assert.equal(JSON.parse(options.body).skinKey,skin.key);
+    if(++purchases===1)return reply({error:'Not enough Coins.',currencies:{Coins:skin.price-2}},400);
+    return reply({user:{...user,currencies:{Coins:0},skins:{owned:[skin.key],equippedByWeapon:{}}}});
+  };
+  const context=vm.createContext({
+    window:e.win,document:e.document,console,WEAPON_SKINS,WEAPONS,AbortSignal,fetch,
+    CustomEvent:e.win.CustomEvent,requestAnimationFrame:()=>{},
+    mouseSensitivitySettings:{setUser(){},getPercent:()=>100},
+    PVP_TEAMS:{},createTeamLobby:()=>({}),
+    io:()=>({connect(){},on(name,fn){handlers[name]=fn;}}),
+  });
+  vm.runInContext(fs.readFileSync(new URL('../public/waiting.js',import.meta.url),'utf8'),context);
+  await new Promise(setImmediate);
+  await e.get('open-armory-btn').click();
+  const card=e.get('shop-content').querySelector('.shop-card'), button=card.querySelector('button');
+  const feedback=card.querySelector('.shop-card-status');
+  assert.equal(button.disabled,true);
+  handlers.coinsUpdated({coins:skin.price});
+  assert.equal(button.disabled,false);
+  const pending=button.click();
+  assert.equal(button.textContent,'Purchasing…');
+  await button.click();await pending;
+  assert.equal(purchases,1);
+  assert.equal(feedback.textContent,'Not enough Coins.');
+  assert.equal(e.get('coins-value').textContent,String(skin.price-2));
+  assert.equal(button.disabled,true);
+  handlers.coinsUpdated({coins:skin.price});
+  await button.click();
+  assert.equal(purchases,2);
+  assert.equal(e.get('shop-content').querySelector('.shop-card'),card);
+  assert.equal(button.textContent,'Equip');
+  assert.equal(feedback.textContent,'Skin unlocked.');
+  assert.equal(e.get('coins-value').textContent,'0');
+});
+
 test('hover handoff stays open; leaving, outside clicks and Escape dismiss predictably',()=>{
   const e=setup();e.open('helmet');
   e.slot('helmet').parentElement.fire('pointerleave');e.advance(40);e.get('gear-picker').fire('pointerenter');e.advance(300);
@@ -182,6 +268,74 @@ test('hover handoff stays open; leaving, outside clicks and Escape dismiss predi
   e.open('primary');e.document.fire('pointerdown',{target:e.document.body});assert.equal(e.get('gear-picker').hidden,true);
   e.document.fire('keydown',{key:'Tab'});e.slot('sidearm').focus();assert.equal(e.get('gear-picker').hidden,false);
   e.document.fire('keydown',{key:'Escape'});assert.equal(e.get('gear-picker').hidden,true);assert.equal(e.document.activeElement,e.slot('sidearm'));
+});
+
+test('safe triangles protect diagonal travel to either equipment grid and expire when the cursor veers away',()=>{
+  for(const key of ['primary','helmet']) {
+    const e=setup();e.open(key);
+    const picker=e.get('gear-picker'), wrap=e.slot(key).parentElement;
+    const neighbour=e.slot(key==='primary'?'sidearm':'chest').parentElement;
+    const start=e.slot(key).getBoundingClientRect();
+    const right=key==='primary', x=right?start.right-3:start.left+3, dx=right?1:-1;
+    const point=(x,y)=>({clientX:x,clientY:y,pointerType:'mouse'});
+    e.document.fire('pointermove',point(x,180));
+    wrap.fire('pointerleave',point(x+5*dx,225));
+    e.advance(100);
+    assert.equal(picker.hidden,false,'a diagonal route gets more time than a normal hover exit');
+    e.document.fire('pointermove',point(x+9*dx,50));
+    e.advance(81);
+    assert.equal(picker.hidden,true,'turning away returns to the short dismissal');
+
+    e.open(key);
+    e.document.fire('pointermove',point(x,180));
+    wrap.fire('pointerleave',point(x+5*dx,225));
+    neighbour.fire('pointerenter',point(x+5*dx,225));
+    e.advance(55);
+    neighbour.fire('pointerleave',point(x+10*dx,248));
+    e.get('gear-picker').fire('pointerenter',point(x+16*dx,255));
+    e.advance(201);
+    assert.equal(e.slot(key).getAttribute('aria-expanded'),'true','crossing another slot does not swap the grid on approach');
+
+    e.open(key);
+    e.document.fire('pointermove',point(x,180));
+    wrap.fire('pointerleave',point(x+5*dx,225));
+    e.advance(201);
+    assert.equal(picker.hidden,true,'the handoff cannot keep the grid open indefinitely');
+  }
+});
+
+test('crossing other tiles toward the preview keeps the item and its action stable until the pointer settles',async()=>{
+  const e=setup();e.open('primary');
+  const sniper=e.tile('sniper_kintsugi'), shotgun=e.tile('shotgun_silverline');
+  const popup=e.get('gear-popover'), picker=e.get('gear-picker');
+  const point=(x,y)=>({clientX:x,clientY:y,pointerType:'mouse'});
+  e.hover(sniper);
+  const action=popup.querySelector('.gear-item-action'), bounds=popup.getBoundingClientRect();
+  e.document.fire('pointermove',point(280,220));
+  sniper.fire('pointerleave',point(335,245));
+  shotgun.fire('pointerenter',point(335,245));
+  e.advance(45);
+  e.document.fire('pointermove',point(398,269));
+  e.advance(45);
+  assert.match(popup.textContent,/Kintsugi/);
+  shotgun.fire('pointerleave',point(505,293));
+  picker.fire('pointerleave',point(505,293));
+  e.advance(40);
+  popup.fire('pointerenter',point(520,300));e.advance(160);
+  assert.match(popup.textContent,/Kintsugi/,'crossed tiles do not replace the action on arrival');
+  assert.equal(popup.querySelector('.gear-item-action'),action);
+  assert.deepEqual(popup.getBoundingClientRect(),bounds);
+
+  picker.fire('pointerenter',point(490,280));
+  e.document.fire('pointermove',point(280,220));
+  sniper.fire('pointerleave',point(335,245));
+  shotgun.fire('pointerenter',point(335,245));
+  e.advance(76);
+  assert.match(popup.textContent,/Silverline/,'stopping on the other tile selects it');
+  assert.equal(popup.querySelector('.gear-item-action'),action,'the same control now applies to the new item');
+  assert.deepEqual(popup.getBoundingClientRect(),bounds);
+  await action.click();
+  assert.equal(e.user.loadout.primaryWeapon,'shotgun');
 });
 
 test('touch previews before equipping and keyboard arrows navigate the squares',async()=>{
@@ -197,6 +351,7 @@ test('details are clamped inside a narrow viewport and reduced motion skips the 
   const e=setup();e.win.innerWidth=390;e.win.innerHeight=640;e.win.matchMedia=()=>({matches:true});
   e.open('primary');e.hover(e.tile('shotgun_silverline'));
   for(const id of ['gear-picker','gear-popover']){const rect=e.get(id).getBoundingClientRect();assert.ok(rect.left>=12);assert.ok(rect.right<=378);assert.ok(rect.top>=12);assert.ok(rect.bottom<=628);}
+  assert.ok(e.get('gear-picker').getBoundingClientRect().bottom<e.get('gear-popover').getBoundingClientRect().top);
   await e.tile('shotgun_silverline').click();assert.equal(e.document.animations.length,0);assert.equal(e.user.loadout.primaryWeapon,'shotgun');
 });
 

@@ -204,7 +204,7 @@ const WEAPON_SKINS = {
       weaponKey: "pistol",
       name: "Cloudbreak",
       rarity: "exotic",
-      description: "A captive storm turns under sapphire glass. Close-range hits arc to up to two nearby enemies in PvE and perk-enabled PvP.",
+      description: "A captive storm turns under sapphire glass. Hits at any range arc to up to two nearby enemies in PvE and perk-enabled PvP.",
       price: 15000,
       isDefault: false,
       bulletColor: "#addfff",

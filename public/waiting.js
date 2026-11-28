@@ -184,7 +184,11 @@ let currentLobby = null;
 let knownLobbies = [];
 let lastNonShopScreen = homeScreen;
 let shopSkins = [];
-let shopSectionCollapseState = {};
+const shopSectionCollapseState = {};
+const shopCardUpdates = new Map();
+let shopLoadId = 0;
+let shopPending = null;
+let purchaseInProgress = false;
 
 if(pvpDebugMap) {
   const random=document.createElement('option');random.value='';random.textContent='Random map';pvpDebugMap.appendChild(random);
@@ -207,6 +211,8 @@ function setCoinsValue(coins) {
       currentUser.currencies = {};
     }
     currentUser.currencies.Coins = safeCoins;
+    loadoutUI.updateBalance();
+    for (const update of shopCardUpdates.values()) update();
   }
 }
 
@@ -538,14 +544,23 @@ function leaveFireteam() {
 
 async function loadoutRequest(path, body) {
   if (!currentUser) throw new Error('Sign in to change equipment.');
-  const username = currentUser.username;
-  const response = await fetch(path, {
-    method: 'POST', credentials: 'include',
-    headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
-  });
-  const data = await response.json().catch(() => ({}));
-  if (!response.ok) throw new Error(data.error || 'Could not save equipment. Try again.');
-  if (currentUser?.username !== username) throw new Error('Your account changed. Please try again.');
+  const user = currentUser;
+  const signal = AbortSignal.timeout(12000);
+  let response;
+  try {
+    response = await fetch(path, {
+      method: 'POST', credentials: 'include',
+      headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body), signal,
+    });
+  } catch {
+    throw new Error(signal.aborted ? 'The server took too long to respond. Try again.' : 'Could not reach the server. Try again.');
+  }
+  const data = await response.json().catch(() => null);
+  if (currentUser !== user) throw new Error('Your account changed. Please try again.');
+  if (!response.ok || !data) {
+    if (Number.isFinite(data?.currencies?.Coins)) setCoinsValue(data.currencies.Coins);
+    throw new Error(data?.error || 'Could not confirm the request. Try again.');
+  }
   return data;
 }
 
@@ -571,13 +586,22 @@ async function equipLoadoutItem(item) {
 }
 
 async function purchaseLoadoutItem(item) {
-  const data = await loadoutRequest(item.kind === 'weapon' ? '/api/shop/purchase' : '/api/armor/purchase',
-    item.kind === 'weapon' ? { skinKey: item.key } : { itemKey: item.key });
-  if (data.user) currentUser.skins = data.user.skins;
-  if (data.armor) currentUser.armor = data.armor;
-  const currencies = data.currencies || data.user?.currencies;
-  if (currencies) setCoinsValue(currencies.Coins);
-  updateLoadoutSummary(false);
+  if(purchaseInProgress)throw new Error('Another purchase is in progress. Try again in a moment.');
+  const weapon = item.kind === 'weapon';
+  purchaseInProgress = true;
+  try {
+    const data = await loadoutRequest(weapon ? '/api/shop/purchase' : '/api/armor/purchase',
+      weapon ? { skinKey: item.key } : { itemKey: item.key });
+    const coins = (data.currencies || data.user?.currencies)?.Coins;
+    const owned = weapon ? data.user?.skins?.owned?.includes(item.key) : data.armor?.items?.some(piece => piece.key === item.key);
+    if (!owned || !Number.isFinite(coins)) throw new Error('Could not confirm the purchase. Try again.');
+    if (weapon) currentUser.skins = data.user.skins;
+    else currentUser.armor = data.armor;
+    setCoinsValue(coins);
+    updateLoadoutSummary(false);
+  } finally {
+    purchaseInProgress = false;
+  }
 }
 
 function equippedSkinName(weaponKey) {
@@ -670,23 +694,36 @@ function setShopStatus(message) {
 }
 
 async function openShop() {
+  const user = currentUser;
+  if(!user)return;
+  const skinsAtRequest = user.skins, coinsAtRequest = user.currencies?.Coins;
+  const requestId = ++shopLoadId;
   setActiveScreen(shopScreen);
   setShopStatus("Loading skins...");
+  shopCardUpdates.clear();
   if (shopContentEl) {
     shopContentEl.innerHTML = "";
   }
   try {
     const res = await fetch("/api/shop/skins", {
-      credentials: "include",
+      credentials: "include", cache: "no-store", signal: AbortSignal.timeout(12000),
     });
+    const data = await res.json();
+    if (currentUser !== user || requestId !== shopLoadId) return;
     if (!res.ok) {
-      const body = await res.json().catch(() => ({}));
-      setShopStatus(body.error || "Failed to load shop.");
+      setShopStatus(data.error || "Failed to load shop.");
       return;
     }
-    const data = await res.json();
-    shopSkins = Array.isArray(data.skins) ? data.skins : [];
-    if (data.currencies && typeof data.currencies.Coins === "number") {
+    shopSkins = Array.isArray(data.skins) ? data.skins.filter(skin => skin?.key && skin.weaponKey) : [];
+    // The shop uses the same inventory as the loadout picker. An older GET
+    // must not overwrite equipment updated while this request was in flight.
+    if (currentUser.skins === skinsAtRequest) {
+      currentUser.skins = {
+        owned: shopSkins.filter(skin => skin.owned).map(skin => skin.key),
+        equippedByWeapon: Object.fromEntries(shopSkins.filter(skin => skin.equipped).map(skin => [skin.weaponKey, skin.key])),
+      };
+    }
+    if (currentUser.currencies?.Coins === coinsAtRequest && Number.isFinite(data.currencies?.Coins)) {
       setCoinsValue(data.currencies.Coins);
     }
     renderShop();
@@ -696,6 +733,7 @@ async function openShop() {
       setShopStatus("");
     }
   } catch (err) {
+    if (currentUser !== user || requestId !== shopLoadId) return;
     console.error("Failed to load shop:", err);
     setShopStatus("Unable to reach server. Try again.");
   }
@@ -842,12 +880,6 @@ function renderShop() {
 function createSkinCard(weaponKey, skin) {
   const card = document.createElement("div");
   card.className = "shop-card";
-  if (skin.owned) {
-    card.classList.add("badge-owned");
-  }
-  if (skin.equipped) {
-    card.classList.add("badge-equipped");
-  }
 
   const headerRow = document.createElement("div");
   headerRow.className = "shop-card-header-row";
@@ -915,148 +947,70 @@ function createSkinCard(weaponKey, skin) {
 
   const priceDiv = document.createElement("div");
   priceDiv.className = "shop-price";
-  if (skin.price && skin.price > 0 && !skin.owned) {
-    const coin = document.createElement("span");
-    coin.className = "coin-icon";
-    const label = document.createElement("span");
-    label.className = "shop-price-label";
-    label.textContent = `${skin.price} Coins`;
-    priceDiv.appendChild(coin);
-    priceDiv.appendChild(label);
-  } else if (skin.isDefault) {
-    const label = document.createElement("span");
-    label.className = "shop-price-label";
-    label.textContent = "Owned (starter)";
-    priceDiv.appendChild(label);
-  } else if (skin.owned) {
-    const label = document.createElement("span");
-    label.className = "shop-price-label";
-    label.textContent = "Owned";
-    priceDiv.appendChild(label);
-  } else {
-    const label = document.createElement("span");
-    label.className = "shop-price-label";
-    label.textContent = "Free";
-    priceDiv.appendChild(label);
-  }
+  const coin = document.createElement("span");
+  coin.className = "coin-icon";
+  const priceLabel = document.createElement("span");
+  priceLabel.className = "shop-price-label";
+  priceDiv.append(coin, priceLabel);
 
   footer.appendChild(priceDiv);
 
   const actionBtn = document.createElement("button");
+  actionBtn.type = "button";
   actionBtn.className = "btn btn-primary btn-xs";
+  const feedback = document.createElement("p");
+  feedback.className = "shop-card-status";
+  feedback.setAttribute("role", "status");
+  const isOwned = () => skin.isDefault || currentUser?.skins?.owned?.includes(skin.key);
+  const isEquipped = () => currentUser?.skins?.equippedByWeapon?.[weaponKey] === skin.key;
 
-  function updateButtonState() {
-    const coins =
-      currentUser &&
-      currentUser.currencies &&
-      typeof currentUser.currencies.Coins === "number"
-        ? currentUser.currencies.Coins
-        : 0;
-    if (skin.equipped) {
-      actionBtn.textContent = "Equipped";
-      actionBtn.disabled = true;
-    } else if (skin.owned) {
-      actionBtn.textContent = "Equip";
-      actionBtn.disabled = false;
-    } else if (skin.price && skin.price > 0 && coins < skin.price) {
-      actionBtn.textContent = "Not enough Coins";
-      actionBtn.disabled = true;
-    } else {
-      actionBtn.textContent =
-        skin.price && skin.price > 0
-          ? `Buy for ${skin.price}`
-          : "Unlock";
-      actionBtn.disabled = false;
-    }
+  function updateCard() {
+    const owned = isOwned(), equipped = isEquipped();
+    const price = skin.price || 0, coins = currentUser?.currencies?.Coins || 0;
+    card.classList.toggle("badge-owned", owned);
+    card.classList.toggle("badge-equipped", equipped);
+    coin.hidden = owned || price === 0;
+    priceLabel.textContent = skin.isDefault ? "Owned (starter)" : owned ? "Owned" : price ? `${price} Coins` : "Free";
+    actionBtn.disabled = !!shopPending || equipped || (!owned && coins < price);
+    actionBtn.textContent = shopPending?.key === skin.key ? shopPending.label :
+      equipped ? "Equipped" : owned ? "Equip" : coins < price ? "Not enough Coins" : price ? `Buy for ${price}` : "Unlock";
   }
-
-  updateButtonState();
+  shopCardUpdates.set(skin.key, updateCard);
+  updateCard();
 
   actionBtn.addEventListener("click", async () => {
     if (!currentUser) {
       applyLoggedOutState();
       return;
     }
-    if (skin.owned && !skin.equipped) {
-      await equipSkin(skin.key);
-    } else if (!skin.owned) {
-      await purchaseSkin(skin.key);
+    if (actionBtn.disabled) return;
+    const buying = !isOwned();
+    shopPending = { key: skin.key, label: buying ? "Purchasing…" : "Equipping…" };
+    feedback.textContent = "";
+    feedback.classList.remove("is-error");
+    for (const update of shopCardUpdates.values()) update();
+    try {
+      if (buying) {
+        await purchaseLoadoutItem({ kind: "weapon", key: skin.key });
+      } else {
+        const data = await loadoutRequest("/api/shop/equip", { skinKey: skin.key });
+        currentUser.skins = data.user.skins;
+        updateLoadoutSummary();
+      }
+      feedback.textContent = buying ? "Skin unlocked." : "Skin equipped.";
+    } catch (error) {
+      feedback.textContent = error.message || "Could not save. Try again.";
+      feedback.classList.add("is-error");
+    } finally {
+      shopPending = null;
+      for (const update of shopCardUpdates.values()) update();
     }
   });
 
   footer.appendChild(actionBtn);
-  card.appendChild(footer);
+  card.append(footer, feedback);
 
   return card;
-}
-
-async function purchaseSkin(skinKey) {
-  setShopStatus("Purchasing skin...");
-  try {
-    const res = await fetch("/api/shop/purchase", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      credentials: "include",
-      body: JSON.stringify({ skinKey }),
-    });
-    const data = await res.json().catch(() => ({}));
-    if (!res.ok) {
-      setShopStatus(data.error || "Purchase failed.");
-      return;
-    }
-    if (data.user && data.user.currencies && typeof data.user.currencies.Coins === "number") {
-      currentUser = {
-        ...(currentUser || {}),
-        currencies: data.user.currencies,
-        skins: data.user.skins || currentUser?.skins,
-      };
-      updateLoadoutSummary();
-      setCoinsValue(data.user.currencies.Coins);
-    }
-    // Refresh shop state
-    await openShop();
-    setShopStatus("Skin purchased.");
-  } catch (err) {
-    console.error("Purchase failed:", err);
-    setShopStatus("Unable to reach server. Try again.");
-  }
-}
-
-async function equipSkin(skinKey) {
-  setShopStatus("Equipping skin...");
-  try {
-    const res = await fetch("/api/shop/equip", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      credentials: "include",
-      body: JSON.stringify({ skinKey }),
-    });
-    const data = await res.json().catch(() => ({}));
-    if (!res.ok) {
-      setShopStatus(data.error || "Equip failed.");
-      return;
-    }
-    if (data.user) {
-      // Keep currentUser in sync on skins + currencies
-      currentUser = {
-        ...(currentUser || {}),
-        currencies: data.user.currencies || (currentUser && currentUser.currencies) || {},
-        skins: data.user.skins || (currentUser && currentUser.skins) || {},
-        username: data.user.username || (currentUser && currentUser.username),
-        id: data.user.id || (currentUser && currentUser.id),
-      };
-      if (data.user.currencies && typeof data.user.currencies.Coins === "number") {
-        setCoinsValue(data.user.currencies.Coins);
-      }
-      updateLoadoutSummary();
-    }
-    // Refresh shop UI to reflect equipped state
-    await openShop();
-    setShopStatus("Skin equipped.");
-  } catch (err) {
-    console.error("Equip failed:", err);
-    setShopStatus("Unable to reach server. Try again.");
-  }
 }
 
 // Start game

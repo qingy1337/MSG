@@ -8,7 +8,7 @@ body.in-home .command-main { min-width: 0; overflow: visible; padding: 26px clam
 .command-intro { display: flex; justify-content: space-between; align-items: center; gap: 20px; }
 .command-intro h1 { margin: 0; font-size: clamp(26px,2.6vw,38px); font-weight: 300; }
 .home-tools { display: flex; gap: 18px; flex-shrink: 0; }
-.character-loadout { position: relative; z-index: 3; isolation: isolate; flex: 1 0 460px; min-height: 460px; height: clamp(460px,calc(100svh - 320px),680px); margin-top: 20px; border: 1px solid #dfe8e3; border-radius: 20px; background: radial-gradient(ellipse at 50% 42%,#fff 0%,#f1f6f3 64%,#eaf1ed 100%); }
+.character-loadout { --stacked-gear-preview-height: min(392px,56svh); position: relative; z-index: 3; isolation: isolate; flex: 1 0 460px; min-height: 460px; height: clamp(460px,calc(100svh - 320px),680px); margin-top: 20px; border: 1px solid #dfe8e3; border-radius: 20px; background: radial-gradient(ellipse at 50% 42%,#fff 0%,#f1f6f3 64%,#eaf1ed 100%); }
 #loadout-weapon-preview { position: absolute; inset: 0; display: block; width: 100%; height: 100%; cursor: grab; touch-action: none; transition: opacity .18s; }
 #loadout-weapon-preview.is-dragging { cursor: grabbing; }
 #loadout-weapon-preview.is-loading { opacity: .8; }
@@ -37,6 +37,12 @@ body.in-home .command-main { min-width: 0; overflow: visible; padding: 26px clam
 .gear-picker[hidden], .gear-popover[hidden] { display: none; }
 .gear-picker { width: 316px; max-width: calc(100vw - 24px); padding: 14px; opacity: 0; transform: translateX(var(--roll-from, -6px)) scale(.985); transform-origin: var(--roll-origin, left center); transition: opacity .08s ease,transform .10s ease-out; }
 .gear-picker.is-open { opacity: 1; transform: none; }
+.gear-picker.is-stacked:not([hidden]) {
+    display: flex; flex-direction: column;
+    max-height: calc(100svh - var(--stacked-gear-preview-height) - 36px);
+}
+.gear-picker.is-stacked .gear-grid { min-height: 0; }
+.gear-picker.is-stacked :is(.gear-picker-heading,.gear-picker-note) { flex-shrink: 0; }
 .gear-picker-heading { display: flex; align-items: center; justify-content: space-between; gap: 16px; margin-bottom: 12px; }
 .gear-picker-heading h3 { margin: 0; color: #2e4b3d; font: 300 17px Rowdies,sans-serif; }
 #gear-picker-close, .gear-popover-close { width: 24px; height: 24px; padding: 0; background: none; color: #82968a; font: 20px/1 Manrope,sans-serif; border-radius: 5px; }
@@ -61,9 +67,15 @@ body.in-home .command-main { min-width: 0; overflow: visible; padding: 26px clam
 .gear-tile.is-locked .gear-tile-mark { color: #68786f; background: #ffffffdf; }
 .gear-tile-mark svg { width: 10px; height: 10px; }
 .gear-picker-note { margin: 12px 0 0; color: #7b8d81; font-size: 9px; }
-.gear-popover { width: 284px; max-width: calc(100vw - 24px); overflow: auto; max-height: calc(100svh - 24px); animation: gear-detail-in .08s ease-out; scrollbar-width: none; }
+.gear-popover {
+    display: flex; flex-direction: column; width: 284px; max-width: calc(100vw - 24px);
+    height: min(420px,calc(100svh - 24px)); overflow: hidden; animation: gear-detail-in .12s ease-out;
+}
+.gear-popover.is-stacked { height: var(--stacked-gear-preview-height); }
+.gear-popover-body { flex: 1 1 auto; min-height: 0; overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin; scrollbar-color: #c1d1c6 transparent; }
 .gear-popover-close { position: absolute; right: 9px; top: 8px; z-index: 1; }
-.gear-preview-art { height: 170px; padding: 12px 20px; background: radial-gradient(ellipse at 50% 45%,#fff,#e8f0e9); border-bottom: 1px solid #e2e9e3; }
+.gear-preview-art { height: 144px; padding: 10px 20px; background: radial-gradient(ellipse at 50% 45%,#fff,#e8f0e9); border-bottom: 1px solid #e2e9e3; }
+.gear-popover.is-stacked .gear-preview-art { height: 100px; }
 .gear-preview-art .gear-art > svg { width: 64px; height: 64px; }
 .gear-popover-copy { padding: 16px; }
 .gear-popover h3 { margin: 0; font: 300 22px/1.15 Rowdies,sans-serif; color: #294736; }
@@ -77,10 +89,17 @@ body.in-home .command-main { min-width: 0; overflow: visible; padding: 26px clam
 .gear-item-stat .better { color: #238052; }
 .gear-item-stat .worse { color: #a45d48; }
 .gear-item-note { margin: 9px 0 12px; color: #89968a; font-size: 9px; line-height: 1.65; }
-.gear-item-action { width: 100%; padding: 10px 12px; border: 1px solid #a1c2ac; border-radius: 8px; background: #edf6ef; color: #316849; font: 600 11px Manrope,sans-serif; }
+.gear-popover-footer { flex: 0 0 auto; padding: 10px 14px 4px; border-top: 1px solid #dce7df; background: #f9fcfa; }
+.gear-item-action { display: block; width: 100%; min-height: 36px; padding: 9px 12px; border: 1px solid #a1c2ac; border-radius: 8px; background: #edf6ef; color: #316849; font: 600 12px Manrope,sans-serif; }
 .gear-item-action:hover:not(:disabled) { border-color: #528a67; background: #dfeee3; }
+.gear-item-action:focus-visible { outline: 2px solid #24876b; outline-offset: 2px; }
 .gear-item-action:disabled { opacity: .6; cursor: default; }
-.gear-cost-note { display: block; margin-top: 7px; color: #a07b3e; font-size: 10px; text-align: center; }
+.gear-action-feedback { height: 28px; margin-top: 4px; overflow-y: auto; scrollbar-width: thin; }
+.gear-cost-note, .gear-purchase-status { display: block; font-size: 10px; line-height: 14px; text-align: center; }
+.gear-cost-note { color: #a07b3e; }
+.gear-purchase-status { color: #32785e; }
+.gear-purchase-status.is-error { color: #a44b39; }
+.gear-cost-note[hidden], .gear-purchase-status[hidden] { display: none; }
 .gear-swap-ghost { position: fixed; z-index: 120; pointer-events: none; border: 1px solid #7eae95; border-radius: 9px; background: #f6fbf7; padding: 3px; transform-origin: top left; }
 .equipment-slot.is-swapping .gear-art { opacity: 0; }
 .equipment-stats { min-height: 35px; padding: 11px 4px 8px; display: flex; flex-wrap: wrap; gap: 5px 16px; align-items: center; color: #839285; font-size: 10px; }
@@ -107,7 +126,7 @@ body.in-home .command-main { min-width: 0; overflow: visible; padding: 26px clam
 .weapon-kill-row > i > b { display: block; height: 100%; background: #a1b8a8; }
 .weapon-kill-row.equipped > i > b { background: #408b67; }
 .weapon-kill-row.equipped { color: #3c7d58; }
-@keyframes gear-detail-in { from { opacity: 0; transform: translateY(5px); } }
+@keyframes gear-detail-in { from { opacity: 0; } }
 @media (max-width: 1100px) {
     body.in-home .command-grid { grid-template-columns: minmax(0,1fr) 290px; }
     body.in-home .command-main { padding: 24px; }

@@ -39,7 +39,7 @@ test('shotgun pellets spread, respect walls and friendly filtering, and lose dam
   assert.equal(split.damage.size,2,'a spread can hit multiple enemies');
 });
 
-test('server accepts both shotgun barrels in the same tick and enforces the reload',t=>{
+test('server enforces 200 ms between shotgun barrels and reloads after the second',t=>{
   let now=100000;
   t.mock.method(global,'setInterval',()=>0);t.mock.method(Date,'now',()=>now);
   let connect;const handlers={},events=[];
@@ -55,7 +55,11 @@ test('server accepts both shotgun barrels in the same tick and enforces the relo
     assert.equal(events.find(e=>e.name==='shotFired').data.shotgunBarrel,0);
     assert.equal(events.find(e=>e.name==='shotFired').data.weaponSkinKey,'shotgun_bubble_trouble');
     handlers.shoot({angle:0});
-    assert.equal(game.activePlayers[1].health,1,'two clicks at the same timestamp fire both barrels');
+    now+=199;handlers.shoot({angle:0});
+    assert.equal(events.filter(e=>e.name==='shotFired').length,1);
+    assert.equal(game.activePlayers[0].shotgunShotsRemaining,1);
+    now++;handlers.shoot({angle:0});
+    assert.equal(game.activePlayers[1].health,1,'the second barrel fires at 200 ms');
     assert.equal(events.filter(e=>e.name==='shotFired').at(-1).data.shotgunBarrel,1);
     assert.equal(game.activePlayers[0].shotgunShotsRemaining,0);
     now+=999;
@@ -64,7 +68,7 @@ test('server accepts both shotgun barrels in the same tick and enforces the relo
     game.gameWalls.push({x:130,y:0,width:10,height:600,top:7.5});
     now++;handlers.shoot({angle:0});assert.equal(game.activePlayers[1].health,1);
     assert.equal(game.activePlayers[0].shotgunShotsRemaining,1);
-    handlers.shoot({angle:0});
+    now+=200;handlers.shoot({angle:0});
     assert.equal(game.activePlayers[0].shotgunShotsRemaining,0);
     assert.equal(events.filter(e=>e.name==='shotFired').length,4,'next reload gives another two shots');
   } finally {game.close();}
@@ -72,7 +76,7 @@ test('server accepts both shotgun barrels in the same tick and enforces the relo
 
 test('shotgun has a selectable registry entry, free default skin and detailed models at both scales',()=>{
   assert.equal(weapons.WEAPONS.shotgun.automatic,false);
-  assert.equal(weapons.WEAPONS.shotgun.cooldownMs,0);
+  assert.equal(weapons.WEAPONS.shotgun.cooldownMs,200);
   assert.equal(weapons.WEAPONS.shotgun.reloadMs,1000);
   assert.equal(weapons.WEAPONS.shotgun.description,'Eight-pellet hitscan blast.');
   assert.equal(skins.DEFAULT_SKIN_BY_WEAPON.shotgun,'shotgun_default');

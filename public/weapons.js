@@ -7,8 +7,8 @@ const WEAPONS = {
     key: 'shotgun', name: 'Shotgun',
     description: 'Eight-pellet hitscan blast.',
     weaponLength: 44, bulletSpeed: 14, bulletRadius: 3,
-    // Each click can fire a loaded barrel. The second shot starts the reload.
-    cooldownMs: 0, shotsPerReload: 2, reloadMs: 1000, automatic: false,
+    // The second barrel fires after a short pause and starts the reload.
+    cooldownMs: 200, shotsPerReload: 2, reloadMs: 1000, automatic: false,
   },
   pistol: {
     key: 'pistol',

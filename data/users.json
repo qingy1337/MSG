@@ -4,7 +4,7 @@
     "username": "qing",
     "passwordHash": "120000:527376a4c7facb358546550205746662:8803cf5b1c16b4a2f9a8f8be0478fa4bec09c8104df42842cc397818c661e2ff",
     "currencies": {
-      "Coins": 11330
+      "Coins": 4719
     },
     "skins": {
       "owned": [
@@ -31,11 +31,12 @@
         "pistol_kintsugi",
         "miniGun_crimson_guard",
         "autoRifle_thunderbird",
-        "shotgun_imperial_dragon"
+        "shotgun_imperial_dragon",
+        "pistol_cloudbreak"
       ],
       "equippedByWeapon": {
-        "pistol": "pistol_kintsugi",
-        "autoRifle": "autoRifle_cybernetic",
+        "pistol": "pistol_cloudbreak",
+        "autoRifle": "autoRifle_thunderbird",
         "miniGun": "miniGun_midas",
         "sniper": "sniper_kintsugi",
         "shotgun": "shotgun_bubble_trouble"
@@ -46,15 +47,15 @@
       "playerColor": "#ffffff"
     },
     "stats": {
-      "pveKills": 8241,
-      "pvpKills": 2178,
-      "grenadesThrown": 8120,
+      "pveKills": 9447,
+      "pvpKills": 2379,
+      "grenadesThrown": 8561,
       "weaponKills": {
-        "autoRifle": 155,
-        "shotgun": 620,
-        "sniper": 5619,
-        "miniGun": 976,
-        "pistol": 1828
+        "autoRifle": 161,
+        "shotgun": 652,
+        "sniper": 6556,
+        "miniGun": 1039,
+        "pistol": 2092
       }
     },
     "armor": {
@@ -118,7 +119,7 @@
     "username": "ggg",
     "passwordHash": "120000:6e213f5bc9566e97880dca1ac766b17a:ee762808405c3234c19bd55b0fa3283dac8b6398d850c4223254b980bd8ba576",
     "currencies": {
-      "Coins": 2574
+      "Coins": 1992
     },
     "skins": {
       "owned": [
@@ -148,7 +149,7 @@
         "shotgun_imperial_dragon"
       ],
       "equippedByWeapon": {
-        "pistol": "pistol_default",
+        "pistol": "pistol_pocket_dragon",
         "autoRifle": "autoRifle_christmas",
         "miniGun": "miniGun_crimson_guard",
         "sniper": "sniper_kintsugi",
@@ -156,19 +157,19 @@
       }
     },
     "loadout": {
-      "primaryWeapon": "sniper",
+      "primaryWeapon": "shotgun",
       "playerColor": "#0d628e"
     },
     "stats": {
-      "pveKills": 10558,
-      "pvpKills": 1540,
-      "grenadesThrown": 8622,
+      "pveKills": 11498,
+      "pvpKills": 1732,
+      "grenadesThrown": 9322,
       "weaponKills": {
-        "autoRifle": 2135,
-        "shotgun": 1137,
-        "sniper": 2125,
-        "miniGun": 4190,
-        "pistol": 1226
+        "autoRifle": 2148,
+        "shotgun": 1509,
+        "sniper": 2197,
+        "miniGun": 4727,
+        "pistol": 1276
       }
     },
     "armor": {
@@ -177,7 +178,7 @@
           "id": "5674a7de-aca5-498f-9676-233b089329bb",
           "key": "vector_helmet",
           "stats": {
-            "speed": 5,
+            "speed": 3.5,
             "fireRate": 2
           },
           "acquiredAt": 1794525059327
@@ -186,7 +187,7 @@
           "id": "b831e560-ece8-46ec-96f9-3a3d68a51d5b",
           "key": "vector_chest",
           "stats": {
-            "speed": 5,
+            "speed": 3.5,
             "fireRate": 2
           },
           "acquiredAt": 1794525069626
@@ -195,7 +196,7 @@
           "id": "42a3749b-c15c-4031-91d2-98248e3db0b1",
           "key": "vector_gauntlets",
           "stats": {
-            "speed": 5,
+            "speed": 3.5,
             "fireRate": 2
           },
           "acquiredAt": 1794525078016
@@ -204,7 +205,7 @@
           "id": "423a38c7-be51-4dce-842f-575f14116088",
           "key": "vector_boots",
           "stats": {
-            "speed": 5,
+            "speed": 3.5,
             "fireRate": 2
           },
           "acquiredAt": 1794525086279
@@ -253,13 +254,31 @@
             "regen": 1
           },
           "acquiredAt": 1795551736809
+        },
+        {
+          "id": "8b4fdcb6-0453-49c4-b51c-7413647c3b5a",
+          "key": "lifeline_helmet",
+          "stats": {
+            "health": 3,
+            "regen": 1
+          },
+          "acquiredAt": 1795756270054
+        },
+        {
+          "id": "8b629795-4d3e-4f08-b2be-5433f848af3b",
+          "key": "lifeline_gauntlets",
+          "stats": {
+            "health": 3,
+            "regen": 1
+          },
+          "acquiredAt": 1795841597520
         }
       ],
       "equipped": {
-        "helmet": "4607033e-5b71-453f-9423-35a0223302e7",
-        "chest": "b89c9dec-18d6-40f4-9918-0f019a138e4f",
-        "gauntlets": "89f1188e-4a77-47b2-9561-5e7ed08cab31",
-        "boots": "42cda5ca-7f82-4e89-84e8-d98a87db5943"
+        "helmet": "5674a7de-aca5-498f-9676-233b089329bb",
+        "chest": "b831e560-ece8-46ec-96f9-3a3d68a51d5b",
+        "gauntlets": "42a3749b-c15c-4031-91d2-98248e3db0b1",
+        "boots": "423a38c7-be51-4dce-842f-575f14116088"
       }
     }
   },
@@ -268,7 +287,7 @@
     "username": "yxli",
     "passwordHash": "120000:6e213f5bc9566e97880dca1ac766b17a:ee762808405c3234c19bd55b0fa3283dac8b6398d850c4223254b980bd8ba576",
     "currencies": {
-      "Coins": 4700
+      "Coins": 1587
     },
     "skins": {
       "owned": [
@@ -289,7 +308,7 @@
       "equippedByWeapon": {
         "pistol": "pistol_pocket_dragon",
         "autoRifle": "autoRifle_cybernetic",
-        "miniGun": "miniGun_poison",
+        "miniGun": "miniGun_midas",
         "sniper": "sniper_default",
         "shotgun": "shotgun_default"
       }
@@ -299,15 +318,15 @@
       "playerColor": "#ffc800"
     },
     "stats": {
-      "pveKills": 2931,
-      "pvpKills": 527,
-      "grenadesThrown": 2102,
+      "pveKills": 3027,
+      "pvpKills": 557,
+      "grenadesThrown": 2385,
       "weaponKills": {
-        "autoRifle": 1704,
+        "autoRifle": 1711,
         "shotgun": 19,
         "sniper": 295,
-        "miniGun": 661,
-        "pistol": 435
+        "miniGun": 763,
+        "pistol": 439
       }
     },
     "armor": {
@@ -329,13 +348,22 @@
             "regen": 0.125
           },
           "acquiredAt": 1794887069531
+        },
+        {
+          "id": "6ef2d3da-8263-4c29-948e-e3214663f576",
+          "key": "vector_boots",
+          "stats": {
+            "speed": 3.5,
+            "fireRate": 2
+          },
+          "acquiredAt": 1795743792343
         }
       ],
       "equipped": {
         "helmet": null,
         "chest": "175f9a83-51d5-4485-a38e-030a7a540e01",
         "gauntlets": "54c86a64-c111-4129-b49c-e28f865a464b",
-        "boots": null
+        "boots": "6ef2d3da-8263-4c29-948e-e3214663f576"
       }
     }
   },
@@ -344,7 +372,7 @@
     "username": "ruo",
     "passwordHash": "120000:9de7999fc787ef76db2c60df93c88dab:c054a9e1c534b36bf85cf050a4892d55008d415533ffef40d3a89c35efd74572",
     "currencies": {
-      "Coins": 5541
+      "Coins": 15897
     },
     "skins": {
       "owned": [
@@ -375,15 +403,15 @@
       "playerColor": "#c71a4e"
     },
     "stats": {
-      "pveKills": 8336,
-      "pvpKills": 462,
-      "grenadesThrown": 2349,
+      "pveKills": 10266,
+      "pvpKills": 490,
+      "grenadesThrown": 3529,
       "weaponKills": {
         "autoRifle": 559,
         "shotgun": 200,
-        "sniper": 6766,
-        "miniGun": 297,
-        "pistol": 654
+        "sniper": 8496,
+        "miniGun": 330,
+        "pistol": 764
       }
     },
     "armor": {
@@ -392,7 +420,7 @@
           "id": "30fce52d-a385-498f-af55-b48d2b9bedc5",
           "key": "vector_helmet",
           "stats": {
-            "speed": 5,
+            "speed": 3.5,
             "fireRate": 2
           },
           "acquiredAt": 1794647927244
@@ -419,7 +447,7 @@
           "id": "8081931e-040c-4b2a-aa2f-b85defa64976",
           "key": "vector_boots",
           "stats": {
-            "speed": 5,
+            "speed": 3.5,
             "fireRate": 2
           },
           "acquiredAt": 1794887027655
@@ -428,10 +456,19 @@
           "id": "cb2ddd8f-835a-458a-b5ca-54c3f10b02e8",
           "key": "vector_chest",
           "stats": {
-            "speed": 5,
+            "speed": 3.5,
             "fireRate": 2
           },
           "acquiredAt": 1795069963845
+        },
+        {
+          "id": "04288be0-4e4c-4fc0-979d-bc5786a05def",
+          "key": "lifeline_chest",
+          "stats": {
+            "health": 3,
+            "regen": 1
+          },
+          "acquiredAt": 1795834505286
         }
       ],
       "equipped": {

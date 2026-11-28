@@ -231,15 +231,24 @@ test('Cloudbreak chains every close pistol hit through two distinct nearby hosti
   assert.equal(arriving.health,80);
 });
 
-test('walls, jump distance, trigger range and the equipped skin constrain Cloudbreak',t=>{
+test('Cloudbreak arcs on long-range pistol hits in PvE and perk-enabled PvP',t=>{
+  for(const pve of [true,false]) {
+    const {player,targets,shoot}=cloudbreakRoom(t,pve,!pve);
+    player.x=100;
+    for(const target of targets)target.x=650;
+    const shot=shoot();
+    assert.ok((shot.endX-shot.x)*.05>25);
+    assert.equal(shot.targetId,targets[0].id);
+    assert.deepEqual(shot.cloudbreakChain.map(hit=>hit.id),[targets[1].id,targets[2].id]);
+    assert.deepEqual(targets.map(target=>target.health),[69.5,73,76,80]);
+  }
+});
+
+test('walls, jump distance and the equipped skin constrain Cloudbreak',t=>{
   const {game,player,targets,shoot,advance}=cloudbreakRoom(t);
   game.gameWalls.push({x:340,y:322,width:100,height:6,top:4});
   assert.equal(shoot().cloudbreakChain,undefined);
   game.gameWalls.length=0;
-  player.x=120;
-  advance(500);
-  assert.equal(shoot().cloudbreakChain,undefined);
-  player.x=300;
   targets[1].y=410;
   advance(500);
   assert.equal(shoot().cloudbreakChain,undefined);

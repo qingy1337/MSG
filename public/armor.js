@@ -20,7 +20,7 @@
       description:'Jade field armor with ivory inserts and compact recovery packs.',ranges:{health:[3,3],regen:[1,1]}},
     vector:{name:'Vector',role:'Mobility',pricePerPiece:3750,color:'#426796',accent:'#79d5df',dark:'#1d293e',visor:'#c4efff',
       metalness:.7,roughness:.3,trimMetalness:.2,trimRoughness:.34,darkMetalness:.75,darkRoughness:.4,
-      description:'Satin cobalt alloy with clean beveled plates revealing a cyan inner layer.',ranges:{speed:[5,5],fireRate:[2,2]}},
+      description:'Satin cobalt alloy with clean beveled plates revealing a cyan inner layer.',ranges:{speed:[3.5,3.5],fireRate:[2,2]}},
   });
   const CATALOG=Object.create(null);
   for(const [setKey,set] of Object.entries(SETS))for(const slot of SLOTS) {
