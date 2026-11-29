@@ -7,14 +7,15 @@ const ease=x=>{x=clamp(x);return x*x*(3-2*x);};
 export function createCorpse(character,death) {
   const group=new THREE.Group(),model=character.group;
   group.add(model);model.position.set(0,0,0);model.rotation.set(0,0,0);model.visible=true;
-  character.label.remove();character.muzzleFlash.visible=false;
+  character.label.remove();if(character.muzzleFlash)character.muzzleFlash.visible=false;
+  if(character.harborModel?.rig)character.harborModel.rig.visible=false;
   if(character.dreadTelegraph)character.dreadTelegraph.visible=false;
   character.legs.forEach(l=>l.rotation.set(0,0,0));
   character.arms.forEach(a=>a.rotation.set(0,0,0));
   // Let the gun tumble beside the body; a rigid attached barrel would prop
   // a prone corpse implausibly high above the floor.
   let droppedWeapon=null;
-  if(!character.ogreModel&&!character.guardianModel) {
+  if(character.weapon&&!character.ogreModel&&!character.guardianModel) {
     droppedWeapon=new THREE.Group();group.add(droppedWeapon);droppedWeapon.add(character.weapon);
     character.weapon.position.set(-.27,-1.34,.7);
     character.weapon.rotation.set(0,0,0);
@@ -46,6 +47,11 @@ export function createCorpse(character,death) {
 function poseBody(c,p) {
   const {model,character,death}=c,ogre=character.ogreModel;
   model.rotation.set(-Math.PI/2*p,0,(death.variant-1)*.2*Math.sin(p*Math.PI));
+  if(character.harborModel) {
+    model.rotation.x=-.19*p;model.rotation.z=(death.variant===1?1:-1)*.23*p;
+    for(const {leg,side} of character.harborModel.feet)leg.rotation.z=side*.6*p;
+    character.harborModel.wings.forEach((wing,i)=>{wing.rotation.z=(i?1:-1)*.35*p;});
+  }
   character.legs.forEach((l,i)=>{l.rotation.x=(death.variant===1?.65:.22)*p;l.rotation.z=(i?1:-1)*.16*p;});
   character.arms.forEach((a,i)=>{a.rotation.x=(death.variant===2?-.8:.25)*p;a.rotation.z=(i?1:-1)*(.35+p*.35);});
   if(ogre){ogre.torso.position.y=2.5-.6*Math.sin(p*Math.PI);ogre.torso.rotation.x=-.12*Math.sin(p*Math.PI);}

@@ -36,7 +36,10 @@ function setActiveScreen(target) {
   document.documentElement.classList.toggle('in-shop', target === shopScreen);
   document.body.classList.toggle('in-home', target === homeScreen);
   if (target !== homeScreen) loadoutUI.close();
-  else loadoutUI.render();
+  else {
+    loadoutUI.render();
+    refreshSpeedrunRecords();
+  }
 }
 
 window.returnToHome = function returnToHome() {
@@ -97,6 +100,22 @@ const pveKillsBarEl = document.getElementById('pve-kills-bar');
 const pvpKillsBarEl = document.getElementById('pvp-kills-bar');
 const grenadesThrownValueEl = document.getElementById('grenades-thrown-value');
 const weaponKillListEl = document.getElementById('weapon-kill-list');
+const speedrunFloorSelect = document.getElementById('speedrun-floor-select');
+const speedrunFloorForm = document.getElementById('speedrun-floor-form');
+const speedrunFloorInput = document.getElementById('speedrun-floor-input');
+const speedrunFloorPrev = document.getElementById('speedrun-floor-prev');
+const speedrunFloorNext = document.getElementById('speedrun-floor-next');
+const speedrunBoard = document.getElementById('speedrun-board');
+const speedrunRecordsState = document.getElementById('speedrun-records-state');
+const speedrunRecordsStatus = document.getElementById('speedrun-records-status');
+const speedrunRecordsRetry = document.getElementById('speedrun-records-retry');
+const speedrunRecordsTable = document.getElementById('speedrun-records-table');
+const speedrunRecordsList = document.getElementById('speedrun-records-list');
+const speedrunOtherFloor = speedrunFloorSelect.querySelector('option[value="other"]');
+const speedrunCustomFloor = document.createElement('option');
+let speedrunFloor = 2;
+let speedrunRecordsRequest = 0;
+let speedrunFloorEditTimer;
 
 // DOM elements - auth + header
 const authOverlay = document.getElementById("auth-overlay");
@@ -269,6 +288,11 @@ function applyAuthenticatedState(user) {
 
 function applyLoggedOutState() {
   currentUser = null;
+  ++speedrunRecordsRequest;
+  clearTimeout(speedrunFloorEditTimer);
+  speedrunFloorForm.hidden = true;
+  speedrunBoard.removeAttribute('aria-busy');
+  showSpeedrunRecordsStatus('Loading times…');
   loadoutUI.clear();
   mouseSensitivitySettings.setUser(null);
   currentLobby = null;
@@ -512,12 +536,138 @@ async function createFireteam() {
   if (!await playerColorSave) return;
   window.cancelPendingGameReturn?.();
   emitLobbyAction('lobby:create', { mode: selectedMode, weapon: selectedWeaponKey }, result => {
+    if (result.launched) return;
     if(pvpDebugDouble)pvpDebugDouble.checked=false;
     currentLobby = result.lobby;
     renderCurrentLobby();
     setActiveScreen(lobbyScreen);
   });
 }
+
+function showSpeedrunRecordsStatus(message, retry = false) {
+  speedrunRecordsTable.hidden = true;
+  speedrunRecordsState.hidden = false;
+  speedrunRecordsStatus.textContent = message;
+  speedrunRecordsRetry.hidden = !retry;
+}
+
+function refreshSpeedrunRecords() {
+  if (!currentUser || !socket.connected || homeScreen.classList.contains('hidden')) return;
+  const account = currentUser.username;
+  const floor = speedrunFloor;
+  const request = ++speedrunRecordsRequest;
+  speedrunBoard.setAttribute('aria-busy', 'true');
+  socket.timeout(4000).emit('speedrun:leaderboard', { floor }, (error, result) => {
+    if (request !== speedrunRecordsRequest || currentUser?.username !== account) return;
+    speedrunBoard.removeAttribute('aria-busy');
+    if (error || !result?.ok) {
+      showSpeedrunRecordsStatus('Couldn’t load records.', true);
+      return;
+    }
+    if (!result.entries.length) {
+      showSpeedrunRecordsStatus(`No times for floor ${floor} yet.`);
+      return;
+    }
+    const rows = result.entries.map(({ username, elapsedMs }, index) => {
+      const row = document.createElement('tr');
+      const rank = document.createElement('td');
+      const name = document.createElement('th');
+      const timeCell = document.createElement('td');
+      const time = document.createElement('time');
+      rank.textContent = index + 1;
+      name.scope = 'row';
+      name.textContent = username;
+      name.title = username;
+      time.textContent = formatSpeedrunTime(elapsedMs);
+      time.dateTime = `PT${elapsedMs / 1000}S`;
+      timeCell.append(time);
+      row.classList.toggle('personal', username === account);
+      row.append(rank, name, timeCell);
+      return row;
+    });
+    speedrunRecordsList.replaceChildren(...rows);
+    speedrunRecordsTable.setAttribute('aria-label', `Fastest times to reach floor ${floor}`);
+    speedrunRecordsState.hidden = true;
+    speedrunRecordsTable.hidden = false;
+  });
+}
+
+function selectSpeedrunFloor(floor) {
+  if (floor === speedrunFloor) return;
+  speedrunFloor = floor;
+  const value = String(floor);
+  if (![...speedrunFloorSelect.options].some(option => option.value === value)) {
+    speedrunCustomFloor.value = value;
+    speedrunCustomFloor.textContent = `Floor ${floor}`;
+    speedrunFloorSelect.insertBefore(speedrunCustomFloor, speedrunOtherFloor);
+  }
+  speedrunFloorSelect.value = value;
+  refreshSpeedrunRecords();
+}
+
+function readSpeedrunFloorInput() {
+  const floor = speedrunFloorInput.valueAsNumber;
+  return Number.isSafeInteger(floor) && floor >= Number(speedrunFloorInput.min) ? floor : null;
+}
+
+function updateSpeedrunFloorButtons() {
+  const floor = readSpeedrunFloorInput() ?? speedrunFloor;
+  speedrunFloorPrev.disabled = floor <= Number(speedrunFloorInput.min);
+  speedrunFloorNext.disabled = floor >= Number(speedrunFloorInput.max);
+}
+
+function applySpeedrunFloorInput() {
+  clearTimeout(speedrunFloorEditTimer);
+  const floor = readSpeedrunFloorInput();
+  if (floor !== null) selectSpeedrunFloor(floor);
+}
+
+function stepSpeedrunFloor(direction) {
+  const floor = readSpeedrunFloorInput() ?? speedrunFloor;
+  speedrunFloorInput.value = floor + direction;
+  updateSpeedrunFloorButtons();
+  applySpeedrunFloorInput();
+}
+
+speedrunFloorSelect.addEventListener('change', () => {
+  if (speedrunFloorSelect.value !== 'other') {
+    clearTimeout(speedrunFloorEditTimer);
+    speedrunFloorForm.hidden = true;
+    selectSpeedrunFloor(Number(speedrunFloorSelect.value));
+    return;
+  }
+  speedrunFloorSelect.value = String(speedrunFloor);
+  speedrunFloorForm.hidden = false;
+  speedrunFloorInput.value = speedrunFloor;
+  updateSpeedrunFloorButtons();
+});
+speedrunFloorInput.addEventListener('input', () => {
+  updateSpeedrunFloorButtons();
+  clearTimeout(speedrunFloorEditTimer);
+  speedrunFloorEditTimer = setTimeout(applySpeedrunFloorInput, 400);
+});
+speedrunFloorInput.addEventListener('blur', () => {
+  if (readSpeedrunFloorInput() === null) speedrunFloorInput.value = speedrunFloor;
+});
+speedrunFloorForm.addEventListener('submit', event => {
+  event.preventDefault();
+  applySpeedrunFloorInput();
+});
+speedrunFloorForm.addEventListener('keydown', event => {
+  if (event.key !== 'Escape') return;
+  clearTimeout(speedrunFloorEditTimer);
+  speedrunFloorForm.hidden = true;
+  speedrunFloorSelect.focus();
+});
+document.addEventListener('pointerdown', event => {
+  if (speedrunFloorForm.hidden || speedrunFloorForm.contains(event.target) || speedrunFloorSelect.contains(event.target)) return;
+  applySpeedrunFloorInput();
+  speedrunFloorForm.hidden = true;
+});
+speedrunFloorPrev.addEventListener('click', () => stepSpeedrunFloor(-1));
+speedrunFloorNext.addEventListener('click', () => stepSpeedrunFloor(1));
+speedrunRecordsRetry.addEventListener('click', refreshSpeedrunRecords);
+socket.on('connect', refreshSpeedrunRecords);
 
 async function joinFireteam(lobbyId) {
   if (!await playerColorSave) return;
@@ -1033,7 +1183,6 @@ function startGame() {
 function updateStartButtonState() {
   const isOwner = currentLobby?.ownerId === socket.id;
   const isPve = currentLobby?.mode === 'pve';
-  const isCoop = isPve;
   startFloorRow?.classList.toggle('hidden',currentUser?.username!=='qing'||!isPve||!isOwner);
   pvpDebugRow?.classList.toggle('hidden',currentUser?.username!=='qing'||currentLobby?.mode!=='pvp'||!isOwner);
   if (!startBtn) return;
@@ -1041,7 +1190,7 @@ function updateStartButtonState() {
   const debugReady = currentLobby?.mode==='pvp'&&currentUser?.username==='qing'&&pvpDebugDouble?.checked&&humanCount>=1;
   const hasBothTeams=currentLobby?.pvpMode!=='teams'||debugReady||
     new Set(currentLobby.players.map(player=>player.team)).size===2;
-  const canStart = isOwner && hasBothTeams && (isCoop ? humanCount >= 1 : humanCount >= 2 || debugReady);
+  const canStart = isOwner && hasBothTeams && (isPve ? humanCount >= 1 : humanCount >= 2 || debugReady);
   startBtn.disabled = !canStart;
   if (lobbyLeaderNoteEl) {
     lobbyLeaderNoteEl.textContent = isOwner
@@ -1138,6 +1287,11 @@ function renderLobbyBrowser() {
 }
 
 // Socket event handlers
+socket.on('strikeSkinEarned',({key})=>{
+  if(!currentUser?.skins||currentUser.skins.owned.includes(key))return;
+  currentUser.skins={...currentUser.skins,owned:[...currentUser.skins.owned,key]};
+  loadoutUI.render();
+});
 socket.on('lobby:list', lobbies => {
   knownLobbies = Array.isArray(lobbies) ? lobbies : [];
   renderLobbyBrowser();

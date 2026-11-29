@@ -20,6 +20,8 @@ class NavigationService {
       goal:{x:goal.x,y:goal.y,height:goal.height,...(goal.zone?{zone:goal.zone}:{})},
       ...(fallbackGoal?{fallbackGoal:{x:fallbackGoal.x,y:fallbackGoal.y,
         height:fallbackGoal.height,...(fallbackGoal.zone?{zone:fallbackGoal.zone}:{})}}:{}),
+      ...(bot.movementRadius?{clearance:{radius:bot.movementRadius,
+        height:bot.bodyHeight+(bot.botState.perchHover||0)}}:{}),
       ogre:bot.botType==='ogre'||bot.botType==='guardian'});return true;
   }
   close(){this.pending.clear();if(this.worker){void this.worker.terminate();this.worker=null;}}

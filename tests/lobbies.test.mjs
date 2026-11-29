@@ -1,6 +1,16 @@
-import { test } from 'node:test';
+import { after, test } from 'node:test';
 import assert from 'node:assert/strict';
-import lobbyModule from '../game/lobbyServer.js';
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { setTimeout as delay } from 'node:timers/promises';
+
+const dataDir = mkdtempSync(join(tmpdir(), 'blocks-lobbies-'));
+process.env.DATA_DIR = dataDir;
+const { default: lobbyModule } = await import('../game/lobbyServer.js');
+const { default: userStore } = await import('../lib/userStore.js');
+const { default: { LIFT_TIMING } } = await import('../public/floors.js');
+after(() => rmSync(dataDir, { recursive: true, force: true }));
 
 class FakeSocket {
   constructor(id, username) {
@@ -218,6 +228,122 @@ test('a wiped PvE fireteam stays together for retry and can leave without trappi
   } finally {manager.close();}
 });
 
+test('Speedrun PvE starts privately at floor 1, records cumulative clears, and ends on death', t => {
+  let wallTime = 100000;
+  let runTime = 100;
+  t.mock.method(Date, 'now', () => wallTime);
+  t.mock.method(performance, 'now', () => runTime);
+  t.mock.method(global, 'setInterval', () => 1);
+  t.mock.method(global, 'clearInterval', () => {});
+  const io = fakeIo(), manager = lobbyModule.createLobbyServer(io);
+  const runner = new FakeSocket('runner', 'qing');
+  const other = new FakeSocket('other', 'other');
+  userStore.usersByUsername.set(runner.user.username, runner.user);
+  t.after(() => {
+    manager.close();
+    userStore.usersByUsername.delete(runner.user.username);
+    userStore.saveUsers();
+  });
+  io.connect(runner);
+  io.connect(other);
+  assert.deepEqual(request(runner, 'lobby:create', { mode: 'speedrun', startFloor: 20, debugDouble: true }),
+    { ok: true, launched: true });
+  const lobby = [...manager.lobbies.values()][0];
+  const game = lobby.engine;
+  const latest = event => io.events.filter(item => item.target === lobby.roomName && item.name === event).at(-1).args[0];
+  const player = game.activePlayers.find(player => player.id === runner.id);
+  assert.equal(lobby.status, 'active');
+  assert.equal(latest('gameStarting').map.floor, 1);
+  assert.equal(game.gameMap.activity, 'speedrun');
+  assert.equal(game.activePlayers.filter(player => !player.isBot).length, 1);
+  assert.equal(latest('floorState').speedrun.finished, false);
+  const regular = request(other, 'lobby:create', { mode: 'pve' }).lobby;
+  assert.equal(request(other, 'lobby:start', { speedrun: true }).ok, true, 'regular lobbies can launch in parallel');
+  const regularMatch = io.events.find(event => event.target === `match:${regular.id}` && event.name === 'gameStarting');
+  assert.equal(regularMatch.args[0].map.activity, undefined, 'a client cannot enable ranking in a regular lobby');
+  assert.ok(!io.events.filter(event => event.name === 'lobby:list').flatMap(event => event.args[0])
+    .some(entry => entry.id === lobby.id));
+  assert.equal(request(other, 'lobby:join', { lobbyId: lobby.id }).ok, false);
+  assert.equal(game.queueLatePveJoin(other, {}), null);
+  const leaderboard = floor => request(other, 'speedrun:leaderboard', { floor });
+  assert.equal(leaderboard(1).ok, false);
+  assert.deepEqual(leaderboard(2).entries, []);
+
+  function clearFloor() {
+    game.gameWalls.length = 0;
+    game.gameMap.terrain.length = 0;
+    const [target, ...otherBots] = game.activePlayers.filter(player => player.isBot);
+    for (const bot of otherBots) bot.alive = false;
+    Object.assign(player, { x: 200, y: 400, height: 0, groundHeight: 0, weapon: 'pistol', lastShotAt: 0 });
+    Object.assign(target, { x: 400, y: 400, height: 0, groundHeight: 0, health: 1 });
+    runner.trigger('shoot', { angle: 0, pitch: 0 });
+    assert.equal(game.floorState.phase, 'ready');
+  }
+
+  runTime += 20000;
+  wallTime += 15000;
+  clearFloor();
+  assert.deepEqual(latest('floorState').speedrun.lastSplit, { floor: 2, elapsedMs: 20000, personalBest: true });
+  assert.deepEqual(leaderboard(2).entries, [{ username: 'qing', elapsedMs: 20000 }]);
+  const exit = game.gameMap.elevator;
+  Object.assign(player, { x: exit.x + exit.width / 2, y: exit.y + exit.height / 2 });
+  wallTime += LIFT_TIMING.open;
+  game.runBotsTick();
+  assert.equal(game.floorState.phase, 'riding');
+  const travelMs = LIFT_TIMING.close + LIFT_TIMING.travel;
+  wallTime += travelMs;
+  runTime += travelMs;
+  game.runBotsTick();
+  assert.equal(game.gameMap.floor, 2);
+  assert.equal(game.gameMap.activity, 'speedrun');
+  assert.equal(latest('floorStarting').state.speedrun.elapsedMs, 20000 + travelMs);
+  wallTime += LIFT_TIMING.open;
+  runTime += LIFT_TIMING.open;
+  game.runBotsTick();
+  runTime = 45700;
+  clearFloor();
+  assert.deepEqual(leaderboard(3).entries, [{ username: 'qing', elapsedMs: 45600 }]);
+  assert.deepEqual(leaderboard(4).entries, []);
+
+  runTime += 1850;
+  player.alive = false;
+  game.runBotsTick();
+  assert.equal(game.floorState.phase, 'wiped');
+  assert.deepEqual(latest('floorState').speedrun, {
+    elapsedMs: 47450, finished: true, lastSplit: { floor: 3, elapsedMs: 45600, personalBest: true },
+  });
+  let retry;
+  runner.trigger('retryFloor', result => { retry = result; });
+  assert.equal(retry.ok, false);
+  assert.equal(request(runner, 'lobby:leave').ok, true);
+  assert.equal(manager.lobbies.has(lobby.id), false);
+  assert.equal(request(runner, 'lobby:create', { mode: 'speedrun' }).launched, true);
+  assert.equal(request(runner, 'lobby:leave').ok, true, 'runners may also quit before dying');
+  assert.deepEqual(leaderboard(3).entries, [{ username: 'qing', elapsedMs: 45600 }]);
+});
+
+test('Speedrun leaderboard keeps the fastest split per account and persists every recorded floor', async t => {
+  const { usersByUsername, recordSpeedrunSplit, speedrunLeaderboard, loadUsers } = userStore;
+  const names = Array.from({ length: 12 }, (_, index) => `runner-${String(index).padStart(2, '0')}`);
+  for (const username of names) usersByUsername.set(username, { username });
+  t.after(() => {
+    for (const name of names) usersByUsername.delete(name);
+  });
+  for (const [index, name] of names.entries()) assert.equal(recordSpeedrunSplit(name, 5, 60000 + index), true);
+  assert.equal(recordSpeedrunSplit(names[0], 5, 65000), false);
+  assert.equal(recordSpeedrunSplit(names[11], 5, 59000), true);
+  assert.equal(recordSpeedrunSplit(names[0], 73, 7200000), true);
+  assert.equal(recordSpeedrunSplit(names[0], 1, 3000), false);
+  assert.equal(recordSpeedrunSplit(names[0], 20, NaN), false);
+  assert.deepEqual(speedrunLeaderboard(5).map(row => row.username), [names[11], ...names.slice(0, 9)]);
+  await delay(550);
+  const saved = JSON.parse(readFileSync(join(dataDir, 'users.json'), 'utf8'));
+  assert.deepEqual(saved.find(user => user.username === names[0]).speedrunBestTimes, { 5: 60000, 73: 7200000 });
+  for (const name of names) usersByUsername.delete(name);
+  loadUsers();
+  assert.deepEqual(speedrunLeaderboard(73), [{ username: names[0], elapsedMs: 7200000 }]);
+});
+
 test('full waiting fireteams are not advertised as joinable',t=>{
   t.mock.method(global,'setInterval',()=>1);
   t.mock.method(global,'clearInterval',()=>{});
@@ -283,23 +409,24 @@ test('lobbies use the authenticated username and only their leader can launch', 
   }
 });
 
-test('removed Red Vault activity is unavailable while Endless PvE remains playable', t => {
+test('a disabled strike request leaves the player free to launch Endless PvE', t => {
   t.mock.method(global, 'setInterval', () => 1);
   t.mock.method(global, 'clearInterval', () => {});
   const io = fakeIo();
   const manager = lobbyModule.createLobbyServer(io);
-  const striker = new FakeSocket('striker', 'former-strike-lead');
-  const endless = new FakeSocket('endless', 'endless-lead');
-  io.connect(striker);io.connect(endless);
+  const leader = new FakeSocket('leader', 'former-strike-lead');
+  io.connect(leader);
 
   try {
-    const strikeCreated=request(striker,'lobby:create',{mode:'strike',weapon:'sniper'});
-    const pveCreated=request(endless,'lobby:create',{mode:'pve',weapon:'autoRifle'});
+    const strikeCreated=request(leader,'lobby:create',{mode:'strike',weapon:'sniper'});
     assert.equal(strikeCreated.ok,false);
     assert.match(strikeCreated.error,/unavailable/i);
+    assert.equal(manager.lobbies.size,0);
+    assert.equal(request(leader,'lobby:start').ok,false);
+    const pveCreated=request(leader,'lobby:create',{mode:'pve',weapon:'autoRifle'});
     assert.equal(pveCreated.ok,true);
     const pveLobby=manager.lobbies.get(pveCreated.lobby.id);
-    assert.equal(request(endless,'lobby:start').ok,true);
+    assert.equal(request(leader,'lobby:start',{strikeId:'the-bels'}).ok,true);
     assert.equal(pveLobby.status,'active');
     assert.equal(pveLobby.engine.gameMap.mode,'pve');
     assert.equal(pveLobby.engine.strikeState,null);

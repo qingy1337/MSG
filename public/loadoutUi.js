@@ -34,7 +34,7 @@
         id:skin.key,key:skin.key,kind:'weapon',slot,weaponKey,
         name:skin.name === 'Default' ? weapons[weaponKey].name : skin.name,
         type:skin.rarity === 'exotic' ? `Exotic · ${weapons[weaponKey].name}` : weapons[weaponKey].name,
-        rarity:skin.rarity,description:skin.isDefault ? weapons[weaponKey].description : skin.description,
+        rarity:skin.rarity,strikeDrop:skin.strikeDrop,description:skin.isDefault ? weapons[weaponKey].description : skin.description,
         owned:!!skin.isDefault || !!user?.skins?.owned?.includes(skin.key),price:skin.price || 0,
       })));
     }
@@ -362,8 +362,8 @@
       const missing=item.owned?0:Math.max(0,item.price-(getUser()?.currencies?.Coins||0));
       const feedback=purchaseFeedback?.key===item.key?purchaseFeedback:null;
       detailAction.textContent=feedback?.pending?'Purchasing…':item.owned?
-        (isCurrent?'Equipped':item.kind==='none'?'Unequip':'Equip'):`Buy ${number(item.price)} Coins`;
-      detailAction.disabled=busy||isCurrent||missing>0;
+        (isCurrent?'Equipped':item.kind==='none'?'Unequip':'Equip'):item.strikeDrop?'Strike exclusive':`Buy ${number(item.price)} Coins`;
+      detailAction.disabled=busy||isCurrent||missing>0||!!item.strikeDrop&&!item.owned;
       detailCost.textContent=missing>0?`${number(missing)} more Coins needed`:'';
       detailCost.hidden=missing===0;
       detailStatus.textContent=feedback?.message||'';
@@ -402,7 +402,7 @@
       finally { busy=false;root.removeAttribute('aria-busy');updateBalance(); }
     }
     async function purchase(item) {
-      if(busy||item.owned)return;
+      if(busy||item.owned||item.strikeDrop)return;
       if((getUser()?.currencies?.Coins||0)<item.price){updateBalance();return;}
       const token=generation;
       keepOpen();cancelHover();handoff=null;pinned=true;

@@ -1,4 +1,6 @@
 const {DEFAULT_MAP,hasGroundFloor,sampleHeightfield,surfaceHeight,authoredSupportAt}=require('../public/arenaMap');
+const {CREATURES,creatureHitDistance}=require('./harborCreatures');
+const {rayGate}=require('../public/harborTram');
 function rayHeightfield(x,y,dx,dy,field,height,slope,carvedAt=()=>false) {
   let near=0,far=Infinity;
   for(const [origin,direction,min,max] of [[x,dx,field.x,field.x+field.width],[y,dy,field.y,field.y+field.height]]) {
@@ -58,7 +60,13 @@ function rayCylinder(x,y,dx,dy,wall,height,slope,cx,cy,radius) {
     const one=(bottom-height)/slope,two=(top-height)/slope;
     near=Math.max(near,Math.min(one,two));far=Math.min(far,Math.max(one,two));
   }
-  return near<=far&&far>=0?near:Infinity;
+  if(near>far||far<0)return Infinity;
+  if(wall.innerRadius&&Math.hypot(ox+near*dx,oy+near*dy)<wall.innerRadius){
+    if(a<1e-12)return Infinity;
+    const exit=(-b+Math.sqrt(Math.max(0,b*b-4*a*(ox*ox+oy*oy-wall.innerRadius**2))))/(2*a);
+    return exit<=far?exit:Infinity;
+  }
+  return near;
 }
 function rayCapsule(x,y,dx,dy,wall,height,slope,a,b,radius) {
   const vx=b.x-a.x,vy=b.y-a.y,length=Math.hypot(vx,vy);
@@ -97,6 +105,15 @@ function rayConvexPolygon(x,y,dx,dy,wall,height,slope) {
     if(rate>0)near=Math.max(near,crossing);else far=Math.min(far,crossing);
     if(near>far)return Infinity;
   }
+  if(wall.section){
+    for(const [low,high,sign] of [[wall.section.lo0,wall.section.lo1,1],[wall.section.hi0,wall.section.hi1,-1]]){
+      const grade=(high-low)/wall.width,offset=sign*(height-low-grade*(x-wall.x)),rate=sign*(slope-grade*dx);
+      if(Math.abs(rate)<1e-9){if(offset<0)return Infinity;}
+      else if(rate>0)near=Math.max(near,-offset/rate);else far=Math.min(far,-offset/rate);
+      if(near>far)return Infinity;
+    }
+    return near<=far&&far>=0?near:Infinity;
+  }
   const bottom=wall.bottom??0,top=wall.top??3.1;
   if(Math.abs(slope)<1e-9){if(height<bottom||height>top)return Infinity;}
   else {
@@ -111,15 +128,26 @@ function rayBox(x, y, dx, dy, wall, height = 1.84, slope = 0) {
   if(wall.kind==='ramp'&&wall.stairs) {
     const vertical=wall.axis==='y',length=(vertical?wall.height:wall.width)/wall.steps;
     const bottom=wall.bottom||0,span=wall.top-bottom;
+    let entry=0,exit=Infinity,base=bottom;
+    if(Number.isFinite(wall.structureDepth)){
+      const grade=span/(length*wall.steps)*(wall.reverse?-1:1);
+      const underside=(wall.reverse?wall.top:bottom)+grade*(vertical?y-wall.y:x-wall.x)-wall.structureDepth;
+      const clearance=height-underside,rate=slope-grade*(vertical?dy:dx);
+      if(Math.abs(rate)<1e-9){if(clearance<0)return Infinity;}
+      else if(rate>0)entry=Math.max(0,-clearance/rate);
+      else exit=-clearance/rate;
+      if(entry>exit)return Infinity;
+      base-=wall.structureDepth;
+    }
     let hit=Infinity;
     for(let i=0;i<wall.steps;i++) {
       const index=wall.reverse?wall.steps-1-i:i;
-      hit=Math.min(hit,rayBox(x,y,dx,dy,{...wall,kind:'step',
+      hit=Math.min(hit,entry+rayBox(x+entry*dx,y+entry*dy,dx,dy,{...wall,kind:'step',bottom:base,
         x:wall.x+(vertical?0:index*length),y:wall.y+(vertical?index*length:0),
         width:vertical?wall.width:length,height:vertical?length:wall.height,
-        top:bottom+span*(i+1)/wall.steps},height,slope));
+        top:bottom+span*(i+1)/wall.steps},height+entry*slope,slope));
     }
-    return hit;
+    return hit<=exit?hit:Infinity;
   }
   const shape=wall.collisionShape||(
     wall.kind==='furnace'||wall.kind==='tank'?'circle':wall.kind==='pipe'?'capsule':null
@@ -172,6 +200,7 @@ function rayBox(x, y, dx, dy, wall, height = 1.84, slope = 0) {
       if (near > far) return Infinity;
     }
   }
+  if(wall.tramPart?.gate)return rayGate(wall,x,y,dx,dy,height,slope,near,far);
   if (wall.kind === 'ramp') {
     // Clip the broad box against the actual sloped roof. Authored structural
     // ramps additionally have a parallel underside; shots below that visible
@@ -212,6 +241,7 @@ function rayBox(x, y, dx, dy, wall, height = 1.84, slope = 0) {
 }
 
 function playerHitDistance(shooter,player,dx,dy,height,slope) {
+  if(CREATURES[player.botType])return creatureHitDistance(shooter,player,dx,dy,height,slope);
   const ox = shooter.x - player.x;
   const oy = shooter.y - player.y;
   const b = ox * dx + oy * dy;
@@ -299,4 +329,4 @@ function tracePiercingShot(shooter, angle, walls, players, canHit = () => true, 
   return traceLine(shooter,angle,walls,players,canHit,pitch,map,true);
 }
 
-module.exports = { traceShot, tracePiercingShot, rayBox,rayHeightfield };
+module.exports = { traceShot, tracePiercingShot, playerHitDistance, rayBox,rayHeightfield };

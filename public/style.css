@@ -457,6 +457,10 @@ button:disabled,
 .strike-objective-track { height:2px;margin-top:8px;overflow:hidden;background:rgba(255,255,255,.1); }
 .strike-objective-track i { display:block;width:0;height:100%;background:linear-gradient(90deg,#a9182d,#ff6b64);
     box-shadow:0 0 8px rgba(255,58,73,.65);transition:width .25s ease-out; }
+.harbor-objective { border-color:#83aaac7d;background:linear-gradient(105deg,#102b35ed,#192d32e0);color:#fff5dd; }
+.harbor-objective .strike-objective-meta,.harbor-objective .strike-objective-route { color:#b2ced0; }
+.harbor-objective #strike-route-arrow,.harbor-objective #strike-route-distance { color:#f3ca86;text-shadow:none; }
+.harbor-objective .strike-objective-track i { background:linear-gradient(90deg,#529693,#ecc380);box-shadow:none; }
 .strike-boss { position:absolute;z-index:3;left:50%;bottom:72px;width:min(560px,58vw);transform:translateX(-50%);
     color:#f8e8df;text-align:center;pointer-events:none;text-shadow:0 2px 8px #000; }
 .strike-boss > div:first-child { display:flex;align-items:end;justify-content:space-between;margin:0 3px 7px; }
@@ -1170,7 +1174,7 @@ body.in-shop .app-main {
 #dash-hud.is-dashing kbd { color: #fff; border-color: #d3fcff; background: #377b87; box-shadow: 0 0 18px #9ae2ec70; }
 
 .play-dock { margin-top: 0; padding-top: 16px; display: flex; flex-wrap: wrap; align-items: stretch; justify-content: flex-end; gap: 12px; }
-.mode-picker { display: flex; flex-wrap: wrap; align-items: stretch; gap: 7px; }
+.mode-picker { display: flex; flex-wrap: wrap; align-items: stretch; justify-content: flex-end; gap: 7px; }
 .mode-choice { width: clamp(132px, 11.5vw, 168px); min-width: 0; padding: 12px 14px; text-align: left; color: #687d80; border: 1px solid rgba(73, 101, 104, .15); border-radius: 10px; background: rgba(255, 255, 255, .76); transition: .16s ease; }
 .mode-choice:hover:not(:disabled) { border-color: rgba(22, 140, 120, .34); background: #ffffff; transform: translateY(-1px); }
 .mode-choice.active { color: #21383b; border-color: rgba(22, 140, 120, .46); background: linear-gradient(135deg, rgba(213, 243, 235, .86), #ffffff); box-shadow: inset 0 -2px 0 #168c78; }
@@ -1185,6 +1189,47 @@ body.in-shop .app-main {
 .play-button:disabled { color: #8b999b; border-color: #d6dede; background: #edf1f0; box-shadow: none; }
 
 .fireteam-browser { min-width: 0; overflow-y: auto; padding: clamp(28px, 4vw, 56px) clamp(22px, 3vw, 42px); border-left: 1px solid rgba(73, 101, 104, .13); background: rgba(243, 247, 246, .82); text-align: left; }
+.speedrun-records { margin-bottom: 26px; padding-bottom: 24px; border-bottom: 1px solid #dfe7e1; }
+.speedrun-records-heading { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 8px; margin-bottom: 11px; }
+.speedrun-records h2 { margin: 0; color: #4a6354; font: 300 18px Rowdies, sans-serif; }
+.speedrun-floor-control { position: relative; }
+.speedrun-floor-control::after { content: ''; position: absolute; right: 11px; top: 50%; width: 5px; height: 5px;
+    border: solid #55776a; border-width: 0 1.5px 1.5px 0; transform: translateY(-75%) rotate(45deg); pointer-events: none; }
+.speedrun-floor-control select, .speedrun-floor-editor { min-height: 32px; margin: 0;
+    border: 1px solid #d4e2d8; border-radius: 8px; background: #fbfdfb; color: #31594a; font: 700 12px Manrope, sans-serif; }
+.speedrun-floor-control select { appearance: none; width: 84px; padding: 5px 22px 5px 9px; text-overflow: ellipsis; cursor: pointer; }
+.speedrun-floor-control select:hover, .speedrun-floor-editor:hover { border-color: #a3c2b3; }
+.speedrun-floor-form { margin-bottom: 10px; }
+.speedrun-floor-editor { display: grid; grid-template-columns: 44px minmax(0, 1fr) 44px; gap: 4px; }
+.speedrun-floor-editor input { appearance: textfield; width: 100%; min-width: 0; margin: 0; padding: 4px;
+    border: 0; border-radius: 4px; background: transparent; color: inherit; font: inherit; font-variant-numeric: tabular-nums; text-align: center; }
+.speedrun-floor-editor input::-webkit-inner-spin-button, .speedrun-floor-editor input::-webkit-outer-spin-button { appearance: none; margin: 0; }
+.speedrun-floor-editor button { display: grid; place-items: center; min-height: 36px; padding: 0;
+    border-right: 1px solid #d4e2d8; border-radius: 7px 0 0 7px; background: #edf4ee; color: #4a705e; touch-action: manipulation; }
+.speedrun-floor-editor button:last-child { border-right: 0; border-left: 1px solid #d4e2d8; border-radius: 0 7px 7px 0; }
+.speedrun-floor-editor button:enabled:hover { background: #dceee2; }
+.speedrun-floor-editor button:disabled { color: #9bad9f; cursor: default; }
+.speedrun-floor-editor button::before { content: ''; width: 7px; height: 7px; border: solid currentColor; border-width: 0 0 1.5px 1.5px; transform: rotate(45deg); }
+.speedrun-floor-editor button:last-child::before { transform: rotate(225deg); }
+.speedrun-records :is(select, input, button):focus-visible { outline: 2px solid #24876b; outline-offset: 2px; }
+.speedrun-board { overflow: hidden; border: 1px solid #dce7df; border-radius: 10px; background: #fcfdfb; }
+.speedrun-records-state { display: flex; min-height: 62px; align-items: center; justify-content: space-between; gap: 8px; padding: 12px; }
+.speedrun-records-state p { margin: 0; color: #60756a; font-size: 12px; }
+#speedrun-records-retry { padding: 5px 7px; border-radius: 5px; background: #e8f3ec; color: #31594a; font-size: 11px; font-weight: 700; }
+#speedrun-records-table { width: 100%; table-layout: fixed; border-collapse: collapse; text-align: left; }
+.speedrun-records [hidden] { display: none; }
+#speedrun-records-table :is(th, td) { padding: 8px 10px; }
+#speedrun-records-table thead th { background: #edf4ee; color: #556d61; font-size: 10px; font-weight: 700; }
+#speedrun-records-table thead th:first-child { width: 33px; }
+#speedrun-records-table thead th:last-child { width: 90px; }
+#speedrun-records-table :is(th:last-child, td:last-child) { text-align: right; }
+#speedrun-records-table tbody tr { border-top: 1px solid #e5ede6; color: #304d42; font-size: 12px; }
+#speedrun-records-table tbody th { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 650; }
+#speedrun-records-table tbody time { font-variant-numeric: tabular-nums; font-weight: 750; white-space: nowrap; }
+#speedrun-records-table tbody td:first-child { color: #60756a; font-size: 11px; font-variant-numeric: tabular-nums; }
+#speedrun-records-table tbody tr:first-child td { color: #1e674d; font-weight: 800; }
+#speedrun-records-table tr.personal { background: #eaf5ed; }
+#speedrun-records-table tr.personal td:first-child { box-shadow: inset 2px 0 #488b71; }
 .network-status { padding: 5px 7px; border: 1px solid rgba(22, 140, 120, .24); border-radius: 3px; color: #217c6d; background: #f8fffc; font: 9px monospace; }
 .lobby-status { min-height: 18px; margin-top: 16px; color: #5d7d77; font-size: 11px; }
 .lobby-status.error { color: #b6423a; }
@@ -1356,6 +1401,15 @@ body.in-game .app-header { min-height: 52px; padding-top: 7px; padding-bottom: 7
 }
 #weapon-status { right: 22px; bottom: 70px; padding: 7px 9px; color: #d0e4e1; font: 10px monospace; }
 #performance-info { right: 22px; bottom: 42px; padding: 5px 8px; color: #70898e; font: 9px monospace; opacity: 1; }
+#speedrun-hud { position: absolute; z-index: 4; right: 22px; bottom: 106px; display: grid; justify-items: end; gap: 5px;
+    min-width: 138px; padding: 9px 12px; border: 1px solid #72b6ac66; border-radius: 8px;
+    background: #0b1b23e8; color: #d7faf0; pointer-events: none; }
+#speedrun-hud[hidden] { display: none; }
+#speedrun-hud > span:first-child { color: #9ac3ba; font: 800 9px Manrope, sans-serif; letter-spacing: .12em; }
+#speedrun-clock { font: 800 24px/1 Manrope, sans-serif; font-variant-numeric: tabular-nums; }
+#speedrun-split { color: #9edacb; font: 700 10px Manrope, sans-serif; font-variant-numeric: tabular-nums; }
+#end-speedrun-btn { margin-top: 3px; padding: 4px 7px; border: 1px solid #719491; border-radius: 4px;
+    background: #1a353a; color: #e1f4ef; font: 700 10px Manrope, sans-serif; pointer-events: auto; }
 #game-message { top: 22px; left: 50%; transform: translateX(-50%); min-width: 240px; padding: 9px 13px; color: #d8ebe7; font-size: 11px; letter-spacing: .04em; text-align: center; }
 #game-message:empty { display: none; }
 #pve-buff-banner { position:absolute;z-index:8;top:64px;left:50%;transform:translateX(-50%);
@@ -1379,6 +1433,7 @@ body.in-game .app-header { min-height: 52px; padding-top: 7px; padding-bottom: 7
     background: #a7e4e5; color: #10303a; font: 700 12px Manrope, sans-serif; cursor: pointer; }
 .pve-wipe-actions button:last-child { background: transparent; color: #c6dddf; border-color: #5b7b84; }
 .pve-wipe-actions button:disabled { opacity: .6; cursor: default; }
+.pve-wipe-actions button[hidden] { display: none; }
 .pve-wipe small { color: #8eaaaf; font-size: 11px; }
 .render-setting { bottom: 17px; color: #71898e; }
 

@@ -10,6 +10,12 @@ const ENEMY_REACTIONS = Object.freeze({
     retreatDistance: 105, retreatSpeed: 0.72, attackPause: 0.45 }),
   guardian: Object.freeze({ knockback: 0.24, fearThreshold: 0.24, fearDurationMs: 1050,
     retreatDistance: 240, retreatSpeed: 1.02, attackPause: 0.3 }),
+  shellback: Object.freeze({ knockback: .38, fearThreshold: .4, fearDurationMs: 850,
+    retreatDistance: 85, retreatSpeed: .75, attackPause: .3 }),
+  riggingSkate: Object.freeze({ knockback: .64, fearThreshold: .45, fearDurationMs: 550,
+    retreatDistance: 90, retreatSpeed: 1, attackPause: .3 }),
+  bellEater: Object.freeze({ knockback: .04, fearThreshold: .52, fearDurationMs: 450,
+    retreatDistance: 60, retreatSpeed: .6, attackPause: .15 }),
 });
 
 const HIT_PROFILES = Object.freeze({

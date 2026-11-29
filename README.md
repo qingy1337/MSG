@@ -23,12 +23,21 @@ configurable if the two instances share a hostname.
 
 Sign in to reach the command deck. The authenticated username is also the in-game
 name; there is no separate display-name prompt. The home screen shows the saved
-primary loadout (with the pistol as its fixed secondary), the Armory, PvP and
-Endless PvE launch choices, and live fireteams waiting for either mode.
+primary loadout (with the pistol as its fixed secondary), the Armory, PvP,
+Endless PvE, and Speedrun PvE launch choices, plus live fireteams for group play.
 Creating a fireteam makes that player its leader. Other players can join from the
 browser, and only the leader can launch. Each fireteam owns an isolated server
 simulation and Socket.IO room, so multiple PvP and PvE matches can run in parallel
 without sharing players, projectiles, floor state, or lifecycle events.
+
+Speedrun PvE launches a private run from floor 1 with the usual Endless PvE
+rules. The timer starts on deployment and runs through elevator rides. Clearing
+a floor posts a split for reaching the next one, so clearing floor 4 posts a
+floor 5 time. Each account's fastest split per floor appears on the home-page
+leaderboard. A death ends the run. Press Escape to access **End run** during play.
+
+The harbor strike **The bels** is currently disabled.
+
 Click the arena to capture the mouse. Move with WASD / arrow keys relative to your
 view, look with the mouse, and click to fire (hold for automatic weapons).
 Press Escape to release the mouse and access the reflection setting.

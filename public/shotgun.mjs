@@ -106,6 +106,27 @@ export function createShotgun(skinKey, length) {
     }
     return shell;
   };
+  if(skinKey==='shotgun_undertone') {
+    const enamel=mat('#255971',.42,.27),bronze=mat('#b79457',.50,.34),inset=mat('#395951',.42,.49);
+    softBox(.199,.143,.40,0,-.025,-.20,enamel,'receiver');
+    softBox(.012,.032,.113,.099,.003,-.254,inset,'ejection-port');
+    const handle=softBox(.119,.195,.122,0,-.15,.015,inset,'enamel-grip');handle.rotation.x=-.27;
+    roundedRect(.153,.108,.18,.03,0,-.025,.08,enamel,'breech');
+    for(const side of [-1,1]) {
+      const x=side*.058;
+      const profile=[[.043,0],[.051,.005],[.051,.030],[.042,.055],[.037,.075],[.037,.65],[.049,.674],[.049,.69]];
+      const shell=new THREE.LatheGeometry(profile.map(([r,h])=>new THREE.Vector2(r,h)),28);
+      const bell=add(shell,bronze,x,.012,-1.002,'tuned-bronze-barrel');bell.rotation.x=Math.PI/2;
+      const bore=add(new THREE.CircleGeometry(.042,28),dark,x,.012,-.994,'muzzle-bore');bore.rotation.y=Math.PI;
+      for(const z of [-.918,-.68,-.425])add(new THREE.TorusGeometry(.04,.0038,7,24),inset,x,.012,z,'patinated-band');
+      const line=softBox(.006,.012,.29,side*.100,-.012,-.21,bronze,'inlaid-tide-line');line.rotation.x=.09;
+    }
+    const pump=new THREE.Group();pump.name='pump';group.add(pump);
+    pump.add(softBox(.175,.064,.36,0,-.05,-.54,enamel,'barrel-cradle'));
+    roundedFrame(.105,.08,.039,.026,.072,.048,.018,0,-.116,-.103,bronze,'bow-guard');
+    softBox(.018,.020,.085,0,.059,-.9,bronze,'sight-rib');
+    return group;
+  }
   if(bubbleTrouble) {
     const pearl=new THREE.MeshPhysicalMaterial({color:'#7896a2',metalness:0.56,roughness:0.15,
       clearcoat:1,clearcoatRoughness:0.04,emissive:'#10242c',emissiveIntensity:0.035});
@@ -520,6 +541,7 @@ export function triggerShotgunChamber(model,barrelIndex,time) {
 }
 
 export function shotgunMuzzleStyle(skinKey,barrelIndex=0) {
+  if(skinKey==='shotgun_undertone')return {barrel:barrelIndex%2?1:-1,color:barrelIndex%2?'#f3c582':'#96cbbd'};
   if(skinKey!=='shotgun_bubble_trouble'&&skinKey!=='shotgun_imperial_dragon')return null;
   const right=Math.abs(Math.trunc(barrelIndex))%2===1;
   if(skinKey==='shotgun_imperial_dragon')return {barrel:right?1:-1,color:'#ff9d2e'};

@@ -11,6 +11,7 @@ const FRAME_FIELDS=['id','x','y','angle','alive','health','isBot',
   'shotgunShotsRemaining','shotgunReloadUntil','grenades','ashCharge','ashUntil'];
 const DASH_FIELDS=['dashRemaining','dashCoastRemaining','dashX','dashY','dashReadyAt','dashUsedInAir'];
 function copyState(player,fields){const result={};for(const key of fields)if(player[key]!==undefined)result[key]=player[key];
+  if(Number.isFinite(player.tramAt))result.tramAt=player.tramAt;
   // Only an equipped, active exotic needs transient ability state. Keep armor
   // inventory, stat rolls, and ordinary PvP frames off this 20 Hz path.
   if(player.armorStats?.airDash)for(const key of DASH_FIELDS)result[key]=player[key]??(key==='dashUsedInAir'?false:0);
@@ -26,6 +27,9 @@ function copyState(player,fields){const result={};for(const key of fields)if(pla
   if(player.dreadAttack!==undefined)result.dreadAttack=player.dreadAttack?{...player.dreadAttack}:null;
   if(player.wardenAttack!==undefined)result.wardenAttack=player.wardenAttack?{...player.wardenAttack}:null;
   if(player.guardianAttack!==undefined)result.guardianAttack=player.guardianAttack?{...player.guardianAttack}:null;
+  if(player.harborAttack!==undefined)result.harborAttack=player.harborAttack?{...player.harborAttack}:null;
+  if(player.shellOpenUntil!==undefined)result.shellOpenUntil=player.shellOpenUntil;
+  if(player.botType==='riggingSkate')result.hoverOffset=player.hoverOffset;
   return result;
 }
 function playerSnapshot(player){return copyState(player,FIELDS);}

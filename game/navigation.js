@@ -40,8 +40,9 @@ function axisSamples(min,max,size) {
 // to sparse bounded sectors, permitting many floors at the same XY without a
 // world-sized three-dimensional grid.
 class NavigationGraph {
-  constructor(map,walls,ogre=false) {
-    this.map=map;this.ogre=ogre;this.radius=ogre?30:16;this.bodyHeight=ogre?3.8:2.2;
+  constructor(map,walls,ogre=false,clearance=null) {
+    this.map=map;this.ogre=ogre;this.radius=clearance?.radius??(ogre?30:16);
+    this.bodyHeight=clearance?.height??(ogre?3.8:2.2);
     this.edgeCache=new Map();this.edgeChecks=0;this.bucketSize=128;this.buckets=new Map();
     // The cached graph describes eventual routes. Live movement and hitscan
     // still receive closed shutters until their encounter opens them.
@@ -85,7 +86,7 @@ class NavigationGraph {
   clear(a,b) {
     const startHeight=a.height??groundHeight(a.x,a.y,this.surfaces);
     const actor={...a,height:startHeight,groundHeight:startHeight,
-      botType:this.ogre?'ogre':'soldier',bodyHeight:this.bodyHeight};
+      botType:this.ogre?'ogre':'soldier',movementRadius:this.radius,bodyHeight:this.bodyHeight};
     return moveOnTerrain(actor,b.x,b.y,this.map,this.near(a,b),0)&&actor.jumpStartedAt==null&&
       (b.height==null||Math.abs(actor.height-b.height)<.3)&&
       Math.hypot(actor.x-b.x,actor.y-b.y)<.1;

@@ -12,6 +12,8 @@ function sampleHeightfield(field,x,y) {
 }
 
 function surfaceHeight(solid, x, y) {
+  if(solid.section){const t=Math.max(0,Math.min(1,(x-solid.x)/solid.width));
+    return solid.section.hi0+(solid.section.hi1-solid.section.hi0)*t;}
   if(solid.kind==='heightfield')return sampleHeightfield(solid,x,y);
   if(solid.kind==='rail') {
     // Sloped authored rails carry their vertical span in top-bottom. Using a
@@ -39,6 +41,8 @@ function rampStepAllowance(s,radius=16) {
 }
 
 function bottomHeight(s,x,y) {
+  if(s.section){const t=Math.max(0,Math.min(1,(x-s.x)/s.width));
+    return s.section.lo0+(s.section.lo1-s.section.lo0)*t;}
   if(s.kind==='rail'&&s.axis) {
     const t=s.axis==='y'?(y-s.y)/s.height:(x-s.x)/s.width;
     return (s.bottom||0)+s.rise*Math.max(0,Math.min(1,s.reverse?1-t:t));
@@ -77,7 +81,8 @@ function horizontalClearance(s,x,y) {
   if(shape==='circle') {
     const cx=s.x+s.width/2,cy=s.y+s.height/2;
     const radius=s.collisionRadius??Math.min(s.width,s.height)*(s.kind==='furnace'?0.4:0.42);
-    return Math.hypot(x-cx,y-cy)-radius;
+    const distance=Math.hypot(x-cx,y-cy);
+    return s.innerRadius?Math.max(distance-radius,s.innerRadius-distance):distance-radius;
   }
   if(shape==='capsule') {
     const alongX=s.width>=s.height,radius=s.collisionRadius??Math.min(s.width,s.height)*0.36;
@@ -354,7 +359,7 @@ function supportHeight(x, y, footHeight, solids, allowance = 0.001, baseFloor = 
 
 // Substep both prediction and authority; steep sides cannot be climbed like ramps.
 function moveOnTerrain(player, x, y, map, solids, now) {
-  const radius=player.botType==='ogre'?30:player.botType==='guardian'?28:16;
+  const radius=player.movementRadius??(player.botType==='ogre'?30:player.botType==='guardian'?28:16);
   const limits=movementBoundsAt(map,x,y,radius);
   x=Math.max(limits.minX,Math.min(limits.maxX,x));
   y=Math.max(limits.minY,Math.min(limits.maxY,y));
@@ -363,8 +368,8 @@ function moveOnTerrain(player, x, y, map, solids, now) {
   // contain dozens of distant solids; collision/support/headroom only need
   // geometry within the player's footprint along this segment.
   // Ordinary characters intentionally keep the slimmer movement capsule even
-  // though their more forgiving hitscan body is wider. Only the two genuinely
-  // large enemy silhouettes need a larger terrain collider.
+  // though their more forgiving hitscan body is wider. Larger enemy silhouettes
+  // carry a matching clearance profile.
   const minX=Math.min(player.x,x)-radius,maxX=Math.max(player.x,x)+radius;
   const minY=Math.min(player.y,y)-radius,maxY=Math.max(player.y,y)+radius;
   const nearby=solids.filter(s=>!s.nonSolid&&s.x<=maxX&&s.x+s.width>=minX&&s.y<=maxY&&s.y+s.height>=minY);

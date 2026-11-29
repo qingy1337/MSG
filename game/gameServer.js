@@ -1,6 +1,6 @@
 const { WEAPONS, DEFAULT_WEAPON_KEY, SECONDARY_WEAPON_KEY, WEAPON_SWITCH_MS, AFTERBURN_DURATION_MS,
   weaponBloomRadians,spreadWeaponAim } = require("../public/weapons");
-const { traceShot, tracePiercingShot, rayBox } = require("./hitscan");
+const { traceShot, tracePiercingShot, playerHitDistance, rayBox } = require("./hitscan");
 const {traceShotgun,shotgunPelletDamageAtDistance}=require('./shotgun');
 const {hitsElevatorOverride}=require('./elevatorOverride');
 const {throwGrenade,stepGrenade,blastDamage}=require('./grenades');
@@ -19,6 +19,8 @@ const { BOT_COMBAT, readyToShoot, recordShot } = require("./botCombat");
 const { DREAD_COMBAT, tickDreadCarbine, recordDreadShot } = require('./dreadCombat');
 const {phaseForHealth,tickWardenPressure,cancelWardenPressure,tickWardenImpact,
   cancelWardenImpact}=require('./wardenCombat');
+const {CREATURES, struckBell, resonate, plateDamageScale, tickHarborCreature}=require('./harborCreatures');
+const harborTram=require('../public/harborTram');
 const {GUARDIAN_COMBAT,tickGuardianBurst,launchGuardianProjectile,stepGuardianProjectile,guardianBlastDamage,guardianKnockbackSpeed}=require('./guardianCombat');
 const { perceive, chooseIntent, angleDelta, alertNearbyBots } = require('./botAwareness');
 const { recordEnemyHit, currentEnemyFear, fearRetreatGoal, enemyCanAttack } = require('./enemyReactions');
@@ -40,6 +42,7 @@ const {
   ensureUserSkins,
   recordUserKill,
   recordGrenadeThrown,
+  recordSpeedrunSplit,
   saveUsers,
 } = require("../lib/userStore");
 const { DEFAULT_SKIN_BY_WEAPON } = require("../lib/skins");
@@ -146,6 +149,7 @@ function createGameServer(io, options = {}) {
   const gameWalls = [];
   let gameMap = DEFAULT_MAP;
   let floorState = { phase: 'combat', floor: 1, startedAt: 0 };
+  let speedrun = null;
   const currentPveBuff=()=>gameMap.mode==='pve'&&gameMap.activity!=='strike'?floorState.buff:null;
   function matchArmor(player) {
     const loadout=player.armorStats?{armorStats:player.armorStats,armorAppearance:player.armorAppearance||{}}:
@@ -164,7 +168,9 @@ function createGameServer(io, options = {}) {
     }
   }
   let strikeState = null;
+  let tramPhysicsAt=null;
   const strikeHazardTickAt=new Map();
+  const ringingBells = new WeakMap();
   let strikeHazardSignature='';
   let strikeHazardPublishedAt=0;
   let pveEncounterActive = true;
@@ -174,8 +180,18 @@ function createGameServer(io, options = {}) {
   const weaponPerksEnabled=()=>cooperative()||gameMap.pvpPerks===true;
   const riding = () => gameMap.mode === 'pve'&&gameMap.activity!=='strike'&&['riding','opening'].includes(floorState.phase);
   const travelCabin=()=>riding()?(floorState.phase==='opening'?gameMap.arrivalElevator:gameMap.elevator):null;
+  const speedrunElapsed = (at = performance.now()) => Math.max(1, Math.round(at - speedrun.startedAt));
+  function floorStatePacket(serverNow = Date.now()) {
+    const packet = { ...floorState, serverNow };
+    if (speedrun) packet.speedrun = {
+      elapsedMs: speedrun.finalTime ?? speedrunElapsed(),
+      finished: speedrun.finalTime != null,
+      lastSplit: speedrun.lastSplit,
+    };
+    return packet;
+  }
   function publishFloorState() {
-    io.emit('floorState', { ...floorState, serverNow: Date.now() });
+    io.emit('floorState', floorStatePacket());
     options.onFloorStateChange?.();
   }
   function strikeReviveSnapshots() {
@@ -191,6 +207,20 @@ function createGameServer(io, options = {}) {
     refreshStrikeGuidance();
     strikeState={...strikeState,reviveBeacons:strikeReviveSnapshots()};
     io.emit('strikeState',{...strikeState,serverNow:Date.now()});
+  }
+  function syncHarborTram(now){
+    const ride=strikeState?.tram,line=gameMap.harbor?.tram;
+    if(!line||!ride||ride.arrived)return;
+    const at=Math.min(now,harborTram.finishAt(line,ride));
+    if(at===tramPhysicsAt)return;
+    tramPhysicsAt=at;
+    const pose=harborTram.sample(line,ride,at);
+    harborTram.updateSolids(gameMap,pose);
+    for(const p of activePlayers){
+      harborTram.carry(line,ride,p,at,pose);
+      harborTram.confine(line,ride,p,pose);
+    }
+    queueSnapshot();
   }
   let lastRegenAt = 0;
   const squadOrders = new Map();
@@ -438,22 +468,24 @@ function createGameServer(io, options = {}) {
     };
   }
 
-  function handleStartGame(socket, options) {
+  function handleStartGame(socket, startOptions) {
     if (gameInProgress.status) return;
 
-    const config = options && typeof options === "object" ? options : {};
-    const enableBots = !!config.enableBots;
-    const strikeId=enableBots&&typeof config.strikeId==='string'&&config.strikeId?config.strikeId:null;
+    const config = startOptions && typeof startOptions === "object" ? startOptions : {};
+    const soloRun = options.speedrun === true;
+    const enableBots = soloRun || !!config.enableBots;
+    const strikeId=!soloRun&&enableBots&&typeof config.strikeId==='string'&&config.strikeId?config.strikeId:null;
     const qingDebug=!enableBots&&socket.user?.username==='qing'&&waitingPlayers.some(p=>p.id===socket.id);
     const selectedPvpMap=qingDebug&&typeof config.pvpMap==='string'&&PVP_MAPS[config.pvpMap]
       ? config.pvpMap : undefined;
     const debugDouble=qingDebug&&config.debugDouble===true;
-    const startFloor=enableBots && socket.user?.username==='qing' &&
+    const startFloor=!soloRun && enableBots && socket.user?.username==='qing' &&
       waitingPlayers.some(p=>p.id===socket.id) && Number.isSafeInteger(config.startFloor) && config.startFloor>=1
       ? config.startFloor : 1;
 
     const humanCount = waitingPlayers.length;
     const botCount = enableBots ? 4 : 0;
+    if (soloRun && (humanCount !== 1 || waitingPlayers[0].id !== socket.id)) return;
 
     const totalPlayers = humanCount + botCount + (debugDouble?1:0);
     if (humanCount === 0 || totalPlayers < 2) return;
@@ -484,6 +516,7 @@ function createGameServer(io, options = {}) {
     if(!enableBots)lastPvpMapId=layout.map.id;
     recentTerrain=enableBots&&!strikeId?[layout.map.composition]:[];
     gameMap = layout.map;
+    if (soloRun) gameMap.activity = 'speedrun';
     if(strikeId) {
       gameMap.activity='strike';gameMap.strikeId=gameMap.strikeId||strikeId;
       gameMap.strikeEncounters=gameMap.strikeEncounters||gameMap.encounters||[];
@@ -497,6 +530,7 @@ function createGameServer(io, options = {}) {
     lastRegenAt = matchStartedAt; squadOrders.clear();
     floorState = { phase: 'combat', floor: startFloor, startedAt: matchStartedAt,
       buff:enableBots&&!strikeId?rollPveBuff(gameMap.seed,startFloor):null };
+    tramPhysicsAt=null;
     strikeState=strikeId?strikeTravelState(0,matchStartedAt,{checkpointIndex:-1,openedIds:[],
       machineryState:{},missionFlags:{}}):null;
     strikeHazardTickAt.clear();strikeHazardSignature='';strikeHazardPublishedAt=0;
@@ -523,7 +557,7 @@ function createGameServer(io, options = {}) {
         ...initialAfterburn(player),
         x: spawnPosition.x,
         y: spawnPosition.y,
-        angle: 0,
+        angle: strikeId ? spawnPosition.angle || 0 : 0,
         alive: true,
         health: baseHealth,
         maxHealth: baseHealth,
@@ -559,8 +593,9 @@ function createGameServer(io, options = {}) {
       createBotsForCurrentMatch(botCount);
     }
 
-    io.emit("gameStarting", { players: activePlayers.map(playerSnapshot), walls, map: gameMap,
-      serverNow:matchStartedAt });
+    const players = activePlayers.map(playerSnapshot);
+    if (soloRun) speedrun = { username: socket.user.username, startedAt: performance.now() };
+    io.emit("gameStarting", { players, walls, map: gameMap, serverNow:matchStartedAt });
     if(enableBots&&!strikeId) publishFloorState();
     if(strikeId)publishStrikeState();
     if (options.manageRooms !== false) io.socketsLeave("waiting");
@@ -578,6 +613,7 @@ function createGameServer(io, options = {}) {
       const player=activePlayers.find(p=>p.id===socket.id);if(!player?.alive)return;
       player.usesMovementInputs=true;
       const now=Date.now();player.angle=data.angle;
+      syncHarborTram(now);
       // Token budget accommodates batching/jitter without allowing packet spam
       // or forged durations to turn into unlimited movement speed.
       player.inputBudget=Math.min(0.3,(player.inputBudget??0.25)+Math.max(0,now-(player.inputBudgetAt??now))/1000);
@@ -592,6 +628,7 @@ function createGameServer(io, options = {}) {
         const dt=Math.min(input.dt,player.inputBudget);player.inputBudget-=dt;
         if(dt>0)applyMovementInput(player,{...input,dt,jump:input.jump===true},gameMap,solids(),now,travelCabin());
       }
+      if(strikeState?.tram&&!strikeState.tram.arrived)harborTram.confine(gameMap.harbor.tram,strikeState.tram,player);
       rememberStrikeSafePosition(player,now);
       queueSnapshot();return;
     }
@@ -602,6 +639,7 @@ function createGameServer(io, options = {}) {
       if(player.usesMovementInputs)return;
       if(player.knockback){player.angle=data.angle;return;}
       const previousX=player.x,previousY=player.y,moveNow=Date.now();
+      syncHarborTram(moveNow);
       const x = Math.max(MOVEMENT.radius, Math.min(gameMap.width - MOVEMENT.radius, data.x));
       const y = Math.max(MOVEMENT.radius, Math.min(gameMap.height - MOVEMENT.radius, data.y));
       if (gameMap.ceiling) {
@@ -613,6 +651,7 @@ function createGameServer(io, options = {}) {
         player.x = x;
         player.y = y;
       }
+      if(strikeState?.tram&&!strikeState.tram.arrived)harborTram.confine(gameMap.harbor.tram,strikeState.tram,player);
       if(Math.hypot(player.x-previousX,player.y-previousY)>0.01)player.lastMovementAt=moveNow;
       player.angle = data.angle;
       rememberStrikeSafePosition(player,moveNow);
@@ -767,14 +806,17 @@ function createGameServer(io, options = {}) {
     if(!player.isBot)activatePveEncounter();
     player.lastShotAt = shotTime;
     player.angle = angle;
+    syncHarborTram(now);
     updateCargoLifts(gameMap,activePlayers,now);
     for (const active of activePlayers) advanceJump(active, now);
     // An actual, unobstructed shot at the rear button can bypass the normal
     // departure timer, but never enemy clearance or missing living teammates.
     if(!player.isBot&&hitsElevatorOverride(player,angle,pitch,gameMap,gameWalls))startElevatorRide(now);
+    const bellShot = !player.isBot && gameMap.signalBells?.length ?
+      shot => hitHarborBell(player, shot, now) : undefined;
     if(player.weapon==='shotgun') {
       const {pellets,damage}=traceShotgun(player,angle,pitch,gameWalls,activePlayers,
-        target=>canDamage(player,target),gameMap);
+        target=>canDamage(player,target),gameMap,Math.random,bellShot);
       const reactorHits=pellets.map(pellet=>strikeDestructibleHit(player,pellet)).filter(Boolean);
       const reactorDamage=reactorHits.reduce((sum,hit)=>sum+
         shotgunPelletDamageAtDistance(hit.distance),0);
@@ -793,6 +835,7 @@ function createGameServer(io, options = {}) {
     const aim=spreadWeaponAim(angle,pitch,bloom);
     const shot = trace(player, aim.angle, gameWalls, activePlayers,
       target => canDamage(player, target), aim.pitch, gameMap);
+    bellShot?.(shot);
     if(player.weapon==='miniGun' && player.ashCharge!==undefined) {
       if(player.ashPrimed && player.ashCharge===1) {
         player.ashPrimed=false;
@@ -876,6 +919,8 @@ function createGameServer(io, options = {}) {
     if (shooter?.botType==='warden') damage=wardenCarbineConfig(shooter).damage;
     if (specialDamage !== undefined) damage = specialDamage;
     if(payload?.ashEmpowered)damage*=1.5;
+    if (CREATURES[target.botType])
+      damage *= plateDamageScale(target, payload?.origin || shooter, now, payload?.kind);
 
     const previousHealth=Math.max(0,target.health??MAX_HEALTH);
     target.health = Math.max(0,previousHealth-damage);
@@ -909,7 +954,9 @@ function createGameServer(io, options = {}) {
     if(cooperative() && target.isBot && damage>0) {
       alertNearbyBots(target,shooter,activePlayers.filter(p=>p!==target || target.health>0),now,target.health<=0);
     }
+    let speedrunEventAt;
     if (target.health <= 0) {
+      if (speedrun) speedrunEventAt = performance.now();
       target.alive = false;
       if(target.ashCharge!==undefined) {
         target.ashCharge=0;target.ashUntil=0;target.ashPrimed=false;
@@ -980,7 +1027,7 @@ function createGameServer(io, options = {}) {
     }
 
     queueSnapshot();
-    maybeTriggerGameOver();
+    maybeTriggerGameOver(speedrunEventAt);
   }
 
   function handleDisconnect(socket) {
@@ -1060,12 +1107,12 @@ function createGameServer(io, options = {}) {
   }
 
   function latePveJoinState() {
-    if(!gameInProgress.status||gameMap.mode!=='pve'||gameMap.activity==='strike'||floorState.phase==='wiped')return null;
+    if(!gameInProgress.status||gameMap.mode!=='pve'||gameMap.activity==='strike'||speedrun||floorState.phase==='wiped')return null;
     return {
       players:activePlayers.map(playerSnapshot),
       walls:gameWalls,
       map:gameMap,
-      state:{...floorState,serverNow:Date.now()},
+      state:floorStatePacket(),
       spawnFloor:(gameMap.floor||floorState.floor||1)+1,
     };
   }
@@ -1094,7 +1141,18 @@ function createGameServer(io, options = {}) {
     }, 5000);
   }
 
-  function maybeTriggerGameOver() {
+  function markFloorCleared(now, speedrunEventAt) {
+    if (speedrun) {
+      const floor = gameMap.floor + 1;
+      const elapsedMs = speedrunElapsed(speedrunEventAt);
+      const personalBest = recordSpeedrunSplit(speedrun.username, floor, elapsedMs);
+      speedrun.lastSplit = { floor, elapsedMs, personalBest };
+    }
+    floorState = {...floorState,phase:'ready',startedAt:now};
+    publishFloorState();
+  }
+
+  function maybeTriggerGameOver(speedrunEventAt) {
     if (!gameInProgress.status || gameOverTimeout) return;
 
     const alivePlayers = activePlayers.filter((p) => p.alive);
@@ -1103,6 +1161,7 @@ function createGameServer(io, options = {}) {
         if(gameMap.mode==='pve'&&gameMap.activity!=='strike') {
           if(!activePlayers.some(p=>!p.isBot)) { resetGame([...matchParticipantIds]); return; }
           if(floorState.phase!=='wiped') {
+            if (speedrun) speedrun.finalTime = speedrunElapsed(speedrunEventAt);
             floorState={...floorState,phase:'wiped',startedAt:Date.now()};
             grenades.length=0;guardianProjectiles.length=0;pickups.length=0;
             publishFloorState();queueSnapshot();
@@ -1115,8 +1174,7 @@ function createGameServer(io, options = {}) {
           clearStrikeCombatPhase(Date.now());
       }
       else if (!alivePlayers.some(p => p.isBot) && floorState.phase === 'combat') {
-        floorState = {...floorState,phase:'ready',startedAt:Date.now()};
-        publishFloorState();
+        markFloorCleared(Date.now(), speedrunEventAt);
       }
       return;
     }
@@ -1142,7 +1200,7 @@ function createGameServer(io, options = {}) {
   }
 
   function retryWipedFloor(socket) {
-    if(!gameInProgress.status||gameMap.mode!=='pve'||gameMap.activity==='strike'||
+    if(!gameInProgress.status||gameMap.mode!=='pve'||gameMap.activity==='strike'||speedrun||
       floorState.phase!=='wiped'||!activePlayers.some(p=>!p.isBot&&p.id===socket.id))return false;
     const now=Date.now();
     const layout=createPveMap(gameMap.seed,gameMap.floor);
@@ -1166,7 +1224,7 @@ function createGameServer(io, options = {}) {
       buff:rollPveBuff(gameMap.seed,gameMap.floor)};
     applyFloorHealthBuff();
     io.emit('floorStarting',{players:activePlayers.map(playerSnapshot),walls:gameWalls,map:gameMap,
-      state:{...floorState,serverNow:now}});
+      state:floorStatePacket(now)});
     options.onFloorStateChange?.();
     return true;
   }
@@ -1190,6 +1248,7 @@ function createGameServer(io, options = {}) {
     gameMap = DEFAULT_MAP; squadOrders.clear(); lastRegenAt = 0;pveEncounterActive=true;strikeState=null;
     strikeHazardTickAt.clear();strikeHazardSignature='';strikeHazardPublishedAt=0;
     floorState = {phase:'combat',floor:1,startedAt:0};
+    speedrun = null;
     // Reset bullet bookkeeping between matches
     clearActiveBullets(activeBullets);
     nextBulletId = 1;
@@ -2042,17 +2101,19 @@ function createGameServer(io, options = {}) {
         colors[(activePlayers.length + i) % colors.length] || "#888888";
       let spawn = cooperative() ? getTeamSpawn(true, i) : getValidSpawnPosition(gameWalls, activePlayers);
       const authoredType=gameMap.activity==='strike'?(spawn.botType||spawn.enemyType):null;
+      const creature=CREATURES[authoredType];
       const ogre = authoredType==='ogre'||(!authoredType&&cooperative() && i >= ogreStart);
       const guardian = authoredType==='guardian'||(!authoredType&&cooperative() && i < guardianCount);
       const dread = authoredType==='dread'||(!authoredType&&cooperative() && i >= dreadStart && i < dreadEnd);
       const captain = spawn.botRank==='captain'||(dread&&!authoredType);
       // Expanded waves use validated ground slots, including room for Ogre bodies.
       if(cooperative()) {
-        const radius=spawn.bodyRadius??(ogre?30:guardian?28:20);
-        const bodyHeight=spawn.bodyHeight??(ogre?3.8:guardian?2.6:2.2);
+        const radius=spawn.bodyRadius??creature?.bodyRadius??(ogre?30:guardian?28:20);
+        const bodyHeight=spawn.bodyHeight??creature?.bodyHeight??(ogre?3.8:guardian?2.6:2.2);
+        const hover=spawn.hoverOffset??creature?.hover??(guardian?1.1:0);
         const safe=p=>p.x>radius&&p.x<gameMap.width-radius&&p.y>radius&&p.y<gameMap.height-radius&&
           ![gameMap.arrivalElevator,gameMap.elevator].filter(Boolean).some(e=>p.x>e.x-radius&&p.x<e.x+e.width+radius&&p.y>e.y-radius&&p.y<e.y+e.height+radius)&&
-          (!ogre||gameMap.activity==='strike'||!(p.height>0))&&canOccupy(p.x,p.y,(p.height||0)+(guardian?1.1:0),solids(),radius,0.001,bodyHeight)&&
+          (!ogre||gameMap.activity==='strike'||!(p.height>0))&&canOccupy(p.x,p.y,(p.height||0)+hover,solids(),radius,0.001,bodyHeight)&&
           activePlayers.every(other=>Math.hypot(other.x-p.x,other.y-p.y)>(other.bodyRadius||20)+radius+8);
         if(gameMap.activity==='strike') {
           const local=resolveStrikePlacement(spawn,safe,{radius,bodyHeight});
@@ -2070,21 +2131,21 @@ function createGameServer(io, options = {}) {
           spawn=candidates[0];
         }
       }
-      const strikeDefaultHealth=authoredType==='ogre'?360:authoredType==='guardian'?420:authoredType==='dread'?220:
-        authoredType==='warden'?900:100;
+      const strikeDefaultHealth=creature?.health??(authoredType==='ogre'?360:authoredType==='guardian'?420:authoredType==='dread'?220:
+        authoredType==='warden'?900:100);
       const lateFloorHealth=Math.max(0,(gameMap.floor||1)-50)*5;
       const defaultHealth=gameMap.activity==='strike'?strikeDefaultHealth:
         ogre ? 360+lateFloorHealth :
           guardian ? 420+(Math.min(gameMap.floor,50)-41)*4+lateFloorHealth :
           cooperative() ? difficulty.health+(captain?40:0) : BOT_COMBAT.health;
-      const name=spawn.name||spawn.displayName||(ogre ? 'OGRE' : guardian ? `GUARDIAN ${i + 1}` :
+      const name=spawn.name||spawn.displayName||creature?.name||(ogre ? 'OGRE' : guardian ? `GUARDIAN ${i + 1}` :
         captain ? `DREAD CAPTAIN ${i + 1}` : dread ? `DREAD TROOPER ${i + 1}` :
         authoredType==='warden'?'THE WARDEN':`BOT ${i + 1}`);
       const bot = {
         id: botId,
         name,displayName:name,
         accountUsername: null,
-        color: spawn.color||(authoredType==='warden'?'#b31528':guardian ? '#7c2fc4' :
+        color: spawn.color||creature?.color||(authoredType==='warden'?'#b31528':guardian ? '#7c2fc4' :
           dread ? (captain?'#e6323f':'#991d2b') : cooperative() ? '#df8153' : color),
         weapon: spawn.weapon||BOT_CONFIG.weaponKey,
         weaponSkinKey:
@@ -2097,11 +2158,11 @@ function createGameServer(io, options = {}) {
         botType: authoredType||(ogre ? 'ogre' : guardian ? 'guardian' : dread ? 'dread' : 'soldier'),
         botRank: spawn.botRank??(captain ? 'captain' : undefined),
         boss:!!spawn.boss,
-        bodyRadius: spawn.bodyRadius??(ogre ? 30 : guardian ? 28 : 20),
-        bodyHeight: spawn.bodyHeight??(ogre ? 3.8 : guardian ? 2.6 : 2.2),
-        eyeHeight: spawn.eyeHeight??(ogre ? 2.8 : guardian ? 2.4 : 1.84),
-        hoverOffset: spawn.hoverOffset??(guardian ? 1.1 : undefined),
-        moveScale: spawn.moveScale??(cooperative() ? difficulty.speed*(ogre?0.7:guardian?0.82:1)*
+        bodyRadius: spawn.bodyRadius??creature?.bodyRadius??(ogre ? 30 : guardian ? 28 : 20),
+        bodyHeight: spawn.bodyHeight??creature?.bodyHeight??(ogre ? 3.8 : guardian ? 2.6 : 2.2),
+        eyeHeight: spawn.eyeHeight??creature?.eyeHeight??(ogre ? 2.8 : guardian ? 2.4 : 1.84),
+        hoverOffset: spawn.hoverOffset??creature?.hover??(guardian ? 1.1 : undefined),
+        moveScale: spawn.moveScale??creature?.speed??(cooperative() ? difficulty.speed*(ogre?0.7:guardian?0.82:1)*
           (gameMap.activity==='strike'?1.12:1) : 1),
         isBot: true,
         team: 'bots',
@@ -2123,6 +2184,13 @@ function createGameServer(io, options = {}) {
           })(),
         },
       };
+      if (creature) {
+        bot.movementRadius = bot.bodyRadius;
+        if (bot.botType === 'riggingSkate') {
+          bot.botState.perchHover = bot.hoverOffset;
+          bot.eyeHeight = bot.hoverOffset + bot.bodyHeight / 2;
+        }
+      }
       activePlayers.push(bot);
     }
   }
@@ -2632,6 +2700,40 @@ function createGameServer(io, options = {}) {
       (point.height==null||Math.abs(probe.height-point.height)<.35);
   }
 
+  function harborAction(bot, target, humans, now) {
+    return tickHarborCreature(bot, target, humans, now, {
+      reachUntilWall(angle, length, eyeHeight, slope) {
+        const shot = traceShot({...bot, eyeHeight}, angle, gameWalls, [], undefined,
+          Math.atan(slope / .05), gameMap);
+        return Math.min(length, Math.hypot(shot.endX - bot.x, shot.endY - bot.y));
+      },
+      canHit(player) {
+        const dx = player.x - bot.x, dy = player.y - bot.y, distance = Math.hypot(dx, dy);
+        const eyeHeight = bot.botType === 'bellEater' ? 1.8 : bot.eyeHeight;
+        const pitch = Math.atan2(player.height + 1.05 - bot.height - eyeHeight, distance * .05);
+        return traceShot({...bot, eyeHeight}, Math.atan2(dy, dx), gameWalls, [player], undefined, pitch, gameMap).targetId === player.id;
+      },
+      flyTo(x, y, hover) {
+        const probe = {...bot, hoverOffset:hover};
+        if (!moveOnTerrain(probe, x, y, gameMap, solids(), now) || probe.jumpStartedAt != null ||
+          Math.hypot(probe.x - x, probe.y - y) > 1 ||
+          !canOccupy(x, y, probe.height + hover, solids(), bot.bodyRadius, .001, bot.bodyHeight)) return false;
+        Object.assign(bot, {x, y, height:probe.height, groundHeight:probe.groundHeight,
+          hoverOffset:hover, eyeHeight:hover + bot.bodyHeight / 2});
+        return true;
+      },
+      hit(player, amount, kind) {
+        handlePlayerHit({targetId:player.id, shooterId:bot.id, kind}, amount);
+        if (player.alive && bot.botType === 'bellEater') {
+          const angle = Math.atan2(player.y - bot.y, player.x - bot.x);
+          const speed = kind === 'hook' ? -92 : 155;
+          player.movementEpoch = (player.movementEpoch || 0) + 1;
+          addKnockbackImpulse(player, Math.cos(angle)*speed, Math.sin(angle)*speed, now, kind);
+        }
+      },
+    });
+  }
+
   function computeSquadAction(bot, bots, now) {
     const humans = activePlayers.filter(p => p.alive && !p.isBot);
     const state = bot.botState;
@@ -2645,6 +2747,11 @@ function createGameServer(io, options = {}) {
       return traceShot(bot,Math.atan2(p.y-bot.y,p.x-bot.x),gameWalls,[p],()=>true,pitch,gameMap).targetId===p.id;
     },gameMap.activity==='strike'?1300:650):null;
     if(target)squadOrders.set(bot.squad,{...state.lastSeen});
+    const creature = CREATURES[bot.botType];
+    if (creature) {
+      const action = harborAction(bot, target, humans, now);
+      if (action) return action;
+    }
     const fear=currentEnemyFear(bot,now);
     if(bot.botType==='ogre' && (!fear||bot.ogreAttack?.kind==='slam') && tickOgre(bot,target,activePlayers,gameWalls,gameMap,now,
       (targetId,amount)=>handlePlayerHit({targetId,shooterId:bot.id},amount))) {
@@ -2660,6 +2767,12 @@ function createGameServer(io, options = {}) {
       }
     }
     let goal=chooseIntent(bot,target,squadOrders.get(bot.squad),now);
+    if (creature && target) {
+      const bearing = Math.atan2(bot.y-target.y, bot.x-target.x);
+      goal = {x:target.x+Math.cos(bearing)*creature.standoff, y:target.y+Math.sin(bearing)*creature.standoff};
+    } else if (bot.botType === 'riggingSkate' && state.mode === 'idle') {
+      return {moveX:0, moveY:0, speed:0, aimAngle:bot.angle, shoot:false};
+    }
     // Dread squads press closer than ordinary soldiers instead of hovering at
     // the standard rifle distance. Captains lead the push.
     if(target&&(bot.botType==='dread'||bot.botType==='warden'||bot.botType==='guardian')) {
@@ -2774,7 +2887,7 @@ function createGameServer(io, options = {}) {
     const carbineConfig=bot.botType==='warden'?wardenCarbineConfig(bot):DREAD_COMBAT;
     const shoot=(bot.botType==='dread'||bot.botType==='warden')?
       tickDreadCarbine(bot,target,inRange&&canAttack,aligned,now,carbineConfig):
-      bot.botType!=='ogre'&&bot.botType!=='guardian'&&readyToShoot(state,target?.id,inRange&&aligned&&canAttack,now);
+      !creature&&bot.botType!=='ogre'&&bot.botType!=='guardian'&&readyToShoot(state,target?.id,inRange&&aligned&&canAttack,now);
     const speed=retreat?.speed??(state.mode==='idle'?0.52:state.mode==='combat'?0.95:1);
     return { moveX, moveY, speed, aimAngle:facing,shoot,carbineConfig };
   }
@@ -2845,7 +2958,7 @@ function createGameServer(io, options = {}) {
 
     if (typeof action.aimAngle === "number") {
       const difference = Math.atan2(Math.sin(action.aimAngle - bot.angle), Math.cos(action.aimAngle - bot.angle));
-      const turnStep=cooperative() ? (bot.botType==='ogre'?0.16:bot.botType==='guardian'?0.2:0.24) : 0.12;
+      const turnStep=CREATURES[bot.botType]?.turn??(cooperative() ? (bot.botType==='ogre'?0.16:bot.botType==='guardian'?0.2:0.24) : 0.12);
       bot.angle += Math.max(-turnStep, Math.min(turnStep, difference));
     }
 
@@ -2957,6 +3070,36 @@ function createGameServer(io, options = {}) {
     return [];
   }
 
+  function hitHarborBell(player, shot, now) {
+    const hit = struckBell(shot, gameMap.signalBells);
+    if (!hit) return;
+    const {bell, distance} = hit;
+    Object.assign(shot, {endX:hit.x, endY:hit.y, endHeight:hit.height, hit:'wall', targetId:null});
+    if (shot.piercing) {
+      const dx = Math.cos(shot.angle), dy = Math.sin(shot.angle), slope = Math.tan(shot.pitch) * .05;
+      shot.targetIds = shot.targetIds.filter(id => {
+        const target = activePlayers.find(actor => actor.id === id);
+        return target && playerHitDistance(player, target, dx, dy, shot.height, slope) < distance;
+      });
+      shot.targetId = shot.targetIds[0] || null;
+    }
+    const encounter=gameMap.strikeEncounters?.[strikeState?.encounterIndex];
+    const calling=strikeState?.phase==='objective'&&strikeObjectives(encounter)[strikeState.objectiveIndex||0]?.signalId===bell.id;
+    const ride=strikeState?.tram;
+    const marking=bell.channel&&strikeState.phase==='transit'&&ride?.riders.includes(player.id)&&
+      !ride.signals.includes(bell.channel);
+    if (!calling&&!marking&&now < (ringingBells.get(bell) || 0)) return;
+    ringingBells.set(bell, now + 6000);
+    resonate(bell, activePlayers, now);
+    io.emit('harborBell', {id:bell.id, at:now, x:bell.x, y:bell.y, height:bell.height});
+    if(marking){
+      strikeState={...strikeState,tram:{...ride,signals:[...ride.signals,bell.channel]}};
+      publishStrikeState();
+    }
+    if(calling)completeStrikeObjective(now);
+    queueSnapshot();
+  }
+
   function strikeDestructibleHit(shooter,shot) {
     if(gameMap.activity!=='strike'||strikeState?.phase!=='objective'||!shooter?.alive||shooter.isBot||!shot)return null;
     const encounter=gameMap.strikeEncounters?.[strikeState.encounterIndex];
@@ -3024,7 +3167,7 @@ function createGameServer(io, options = {}) {
   function refreshStrikeGuidance() {
     if(!strikeState||gameMap.activity!=='strike')return;
     const encounter=gameMap.strikeEncounters?.[strikeState.encounterIndex];
-    if(!encounter||strikeState.phase==='complete') {
+    if(!encounter||strikeState.phase==='complete'||strikeState.phase==='transit') {
       strikeState={...strikeState,routeTargetId:null,activeRouteGuideIds:[],objectiveBeacon:null};return;
     }
     const operating=strikeState.phase==='objective',targetId=operating?`${encounter.id}:objective`:encounter.id;
@@ -3040,16 +3183,20 @@ function createGameServer(io, options = {}) {
     // hoist dock) before the real destination. The last authored beacon is
     // the canonical goal; choosing the first made the HUD stop halfway there.
     const beaconGuide=[...guides].reverse().find(guide=>guide.kind==='beacon');
-    const authoredPoint=lastHostile||(operating?encounter.interaction||encounter.destructible||
+    const objective=operating?strikeObjectives(encounter)[strikeState.objectiveIndex||0]:null;
+    const signal=objective?.signalId&&gameMap.signalBells?.find(bell=>bell.id===objective.signalId);
+    const authoredPoint=lastHostile||(operating?signal||objective?.interaction||objective?.destructible||objective?.trigger||encounter.interaction||encounter.destructible||
       encounter.objectiveTrigger||encounter.completionTrigger:
       strikeState.phase==='travel'?encounter.entryPoint||encounter.triggers||encounter.trigger:
         encounter.objectivePoint||encounter.triggers||encounter.trigger);
     const point=lastHostile?strikeGuidancePoint(lastHostile):
       strikeGuidancePoint(beaconGuide)||strikeGuidancePoint(authoredPoint);
+    const harborLabel=gameMap.harbor&&(objective?.destructible?.label||objective?.label||
+      (operating&&encounter.destination)||encounter.title);
     const beacon=point?{id:beaconGuide?.id||`objective-beacon:${targetId}`,targetId,
       x:point.x,y:point.y,height:point.height,sectorId:beaconGuide?.sectorId||point.sectorId||
       encounter.sectorId||encounter.zoneId,kind:lastHostile?'hostile':operating&&encounter.destructible?'destructible':operating?'interaction':
-        strikeState.phase==='travel'?'rally':'combat',label:lastHostile?'LAST HOSTILE':beaconGuide?.label||strikeState.objective||
+        strikeState.phase==='travel'?'rally':'combat',label:lastHostile?'LAST HOSTILE':beaconGuide?.label||harborLabel||strikeState.objective||
         encounter.objective||'Advance',phase:strikeState.phase}:null;
     const showPath=['travel','objective'].includes(strikeState.phase);
     const active=showPath?guides:beaconGuide?[beaconGuide]:[];
@@ -3061,7 +3208,7 @@ function createGameServer(io, options = {}) {
     return {checkpointIndex:source.checkpointIndex??-1,checkpointId:source.checkpointId,
       openedIds:[...(source.openedIds||[])],machineryState:{...(source.machineryState||{})},
       openedAtById:{...(source.openedAtById||{})},missionFlags:{...(source.missionFlags||{})},
-      solidStates:{...(source.solidStates||{})}};
+      solidStates:{...(source.solidStates||{})},...(source.tram?{tram:source.tram}:{})};
   }
 
   function strikeTravelState(index,now,carry={}) {
@@ -3491,13 +3638,17 @@ function createGameServer(io, options = {}) {
     applyStrikeAuthoredState(group.stateChanges?.start||group.onSpawn||group.arrivalState);
     const boss=spawned.find(bot=>bot.boss||bot.botType==='warden');
     if(boss) {
-      boss.wardenPhase=1;boss.baseMoveScale=boss.moveScale;
       strikeState={...strikeState,bossId:boss.id,bossType:boss.botType,bossName:boss.displayName,
         bossEncounterPhase:phaseIndex+1,bossCombatPhase:1,bossPhase:1,
         bossHealth:boss.health,bossMaxHealth:boss.maxHealth};
-      applyStrikePatch({flags:{bossActive:true,wardenActive:true},
-        machinery:{core:{state:'warden-active',phase:phaseIndex+1,healthRatio:1}}});
-      enterWardenPhase(boss,1,Date.now(),{initial:true});
+      if (boss.botType === 'bellEater') {
+        applyStrikePatch({flags:{bossActive:true}});
+      } else {
+        boss.wardenPhase=1;boss.baseMoveScale=boss.moveScale;
+        applyStrikePatch({flags:{bossActive:true,wardenActive:true},
+          machinery:{core:{state:'warden-active',phase:phaseIndex+1,healthRatio:1}}});
+        enterWardenPhase(boss,1,Date.now(),{initial:true});
+      }
     }
     return spawned.length;
   }
@@ -3527,6 +3678,11 @@ function createGameServer(io, options = {}) {
       if(descriptorIndex>0&&descriptors.slice(0,descriptorIndex)
         .some(value=>pending.has(value.groupIndex)))continue;
       if(Number.isFinite(group.afterRemaining)&&alive>Math.max(0,group.afterRemaining))continue;
+      if(Number.isFinite(group.afterBossHealth)){
+        const boss=activePlayers.find(p=>p.id===strikeState.bossId);
+        if(!boss?.alive){pending.delete(descriptor.groupIndex);continue;}
+        if(boss.health/boss.maxHealth>group.afterBossHealth)continue;
+      }
       const count=spawnStrikeGroup(encounter,descriptor,phaseIndex);spawnedCount+=count;alive+=count;
       pending.delete(descriptor.groupIndex);
     }
@@ -3542,8 +3698,11 @@ function createGameServer(io, options = {}) {
     return spawnedCount;
   }
 
-  function removeStrikeBots() {
-    for(let index=activePlayers.length-1;index>=0;index--)if(activePlayers[index].isBot)activePlayers.splice(index,1);
+  function removeStrikeBots(keepLiving=false) {
+    for(let index=activePlayers.length-1;index>=0;index--){
+      const bot=activePlayers[index];
+      if(bot.isBot&&(!keepLiving||!bot.alive))activePlayers.splice(index,1);
+    }
   }
 
   function strikeEncounterForBot(bot) {
@@ -3659,6 +3818,19 @@ function createGameServer(io, options = {}) {
   function updateStrikeBossState(boss,now) {
     if(!strikeState||!boss)return;
     const ratio=Math.max(0,Math.min(1,(boss.health||0)/Math.max(1,boss.maxHealth||1))),defeated=ratio<=0;
+    if (boss.botType === 'bellEater') {
+      const phase = ratio > .7 ? 1 : ratio > .4 ? 2 : 3;
+      const phaseChanged = strikeState.bossCombatPhase !== phase;
+      strikeState = {...strikeState, bossHealth:boss.health, bossDefeated:defeated,
+        bossCombatPhase:phase, bossPhase:phase};
+      if (phaseChanged || defeated || now - (strikeState.bossPublishedAt || 0) >= 100) {
+        strikeState.bossPublishedAt = now;
+        io.emit('strikeBossState', {id:boss.id, health:boss.health, maxHealth:boss.maxHealth,
+          healthRatio:ratio, defeated, phase, phaseChanged, serverNow:now});
+        publishStrikeState();
+      }
+      return;
+    }
     const encounter=strikeEncounterForBot(boss),phases=encounter?.wardenPhases;
     const combatPhase=defeated?Math.min(3,phases?.length||3):phaseForHealth(phases,ratio);
     const phaseChanged=combatPhase!==(strikeState.bossCombatPhase||1);
@@ -3692,14 +3864,21 @@ function createGameServer(io, options = {}) {
   function grantStrikeReward(reward) {
     const coins=Math.max(0,Math.floor(Number(reward?.coins)||0));
     if(!coins)return {coins:0,recipients:[]};
-    const recipients=[];
+    const recipients=[],skinDrops={};
     for(const player of activePlayers) {
       if(player.isBot||!player.accountUsername)continue;
       const user=usersByUsername.get(player.accountUsername);if(!user)continue;
       ensureUserCurrencies(user);user.currencies.Coins=(Number(user.currencies.Coins)||0)+coins;
       recipients.push(player.id);io.to(player.id).emit('coinsUpdated',{coins:user.currencies.Coins});
+      if(reward.skin) {
+        ensureUserSkins(user);
+        if(!user.skins.owned.includes(reward.skin)&&Math.random()<reward.dropChance) {
+          user.skins.owned.push(reward.skin);skinDrops[player.id]=reward.skin;
+          io.to(player.id).emit('strikeSkinEarned',{key:reward.skin});
+        }
+      }
     }
-    if(recipients.length)saveUsers();return {coins,recipients};
+    if(recipients.length)saveUsers();return {coins,recipients,skinDrops};
   }
 
   function beginStrikeEncounter(now) {
@@ -3722,9 +3901,16 @@ function createGameServer(io, options = {}) {
     if(gameMap.activity!=='strike'||strikeState?.phase!=='staging')return false;
     const encounter=gameMap.strikeEncounters?.[strikeState.encounterIndex];if(!encounter)return false;
     pveEncounterActive=true;applyStrikeStage(encounter,'combat');
+    if(encounter.id==='pilot-watch'&&gameMap.harbor?.tram&&
+      strikeState.tram?.signals.length===gameMap.harbor.tram.signalCount){
+      const bell=gameMap.signalBells.find(b=>b.id==='pilot-signal');
+      resonate(bell,activePlayers,now);
+      io.emit('harborBell',{id:bell.id,at:now,x:bell.x,y:bell.y,height:bell.height});
+    }
     strikeState={...strikeState,phase:'combat',objective:strikePhaseObjective(encounter,
       Math.max(0,(strikeState.encounterPhase||1)-1),strikeState.phaseCount||strikePhaseCount(encounter)),
       activatedAt:now,startedAt:now};
+    if(encounter.contestedObjective)return beginStrikeObjective(now,true);
     gameMap.objective=strikeState.objective;publishStrikeState();queueSnapshot();return true;
   }
 
@@ -3760,19 +3946,21 @@ function createGameServer(io, options = {}) {
     gameMap.objective=strikeState.objective;publishStrikeState();queueSnapshot();return true;
   }
 
-  function beginStrikeObjective(now) {
+  function beginStrikeObjective(now,contested=false) {
     const encounter=gameMap.strikeEncounters?.[strikeState?.encounterIndex],objectives=strikeObjectives(encounter);
     if(!encounter||!objectives.length)return false;
-    removeStrikeBots();squadOrders.clear();pveEncounterActive=false;applyStrikeStage(encounter,'cleared');
+    if(!contested) {
+      removeStrikeBots(!!gameMap.harbor);squadOrders.clear();pveEncounterActive=false;applyStrikeStage(encounter,'cleared');
+    }
     const objective=objectives[0];applyStrikeAuthoredState(objective.onStart||objective.arrivalState);
     const objectiveMaxHealth=objective.destructible?
       Math.max(1,Number(objective.destructible.maxHealth)||1):null;
     strikeState={...strikeState,phase:'objective',objectiveIndex:0,objectiveId:objective.id,
       objective:objective.objective||objective.label||encounter.interactionObjective||'Operate the machinery',
-      objectiveKind:objective.destructible?'destructible':objective.interaction?'interaction':'hold',
+      objectiveKind:objective.signalId?'signal':objective.destructible?'destructible':objective.interaction?'interaction':'hold',
       objectiveHealth:objectiveMaxHealth,objectiveMaxHealth,
-      objectiveHoldStartedAt:null,objectiveProgress:0,interactionPlayerId:null,enemyCount:0,
-      defeatedEnemyCount:(strikeState.defeatedEnemyCount||0)+(strikeState.phaseEnemyTotal||0),startedAt:now};
+      objectiveHoldStartedAt:null,objectiveProgress:0,interactionPlayerId:null,startedAt:now,
+      ...(contested?{}:{enemyCount:0,defeatedEnemyCount:(strikeState.defeatedEnemyCount||0)+(strikeState.phaseEnemyTotal||0)})};
     gameMap.objective=strikeState.objective;publishStrikeState();queueSnapshot();return true;
   }
 
@@ -3791,7 +3979,7 @@ function createGameServer(io, options = {}) {
       Math.max(1,Number(following.destructible.maxHealth)||1):null;
     strikeState={...strikeState,objectiveIndex:next,objectiveId:following.id,
       objective:following.objective||following.label||'Operate the machinery',objectiveHoldStartedAt:null,
-      objectiveKind:following.destructible?'destructible':following.interaction?'interaction':'hold',
+      objectiveKind:following.signalId?'signal':following.destructible?'destructible':following.interaction?'interaction':'hold',
       objectiveHealth:followingMaxHealth,objectiveMaxHealth:followingMaxHealth,
       objectiveProgress:0,interactionPlayerId:null,startedAt:now};
     gameMap.objective=strikeState.objective;publishStrikeState();queueSnapshot();return true;
@@ -3805,9 +3993,11 @@ function createGameServer(io, options = {}) {
   }
 
   function completeStrikeEncounter(now,objectiveAlreadyCounted=false) {
-    if(gameMap.activity!=='strike'||!['combat','objective'].includes(strikeState?.phase))return false;
+    if(gameMap.activity!=='strike'||!['combat','objective','transit'].includes(strikeState?.phase))return false;
     const encounter=gameMap.strikeEncounters?.[strikeState.encounterIndex];if(!encounter)return false;
-    removeStrikeBots();squadOrders.clear();grenades.length=0;guardianProjectiles.length=0;
+    const onward=gameMap.harbor&&strikeState.encounterIndex+1<gameMap.strikeEncounters.length;
+    removeStrikeBots(!!onward);squadOrders.clear();
+    if(!onward){grenades.length=0;guardianProjectiles.length=0;}
     if(encounter.opens)setStrikeDoors(encounter.opens,true);
     applyStrikePatch({machinery:encounter.machinery,flags:encounter.flags,solidStates:encounter.solidStates});
     applyStrikeStage(encounter,'complete');
@@ -3860,7 +4050,7 @@ function createGameServer(io, options = {}) {
     if(!objective)return completeStrikeEncounter(now,true);
     // Destructible objectives advance only through authoritative weapon rays.
     // Merely standing in their old console volume must never complete them.
-    if(objective.requiresDestruction)return false;
+    if(objective.requiresDestruction||objective.signalId)return false;
     if(objective.requiresInteraction) {
       const operator=humans.find(player=>player.id===strikeState.interactionPlayerId&&
         player.strikeInteraction?.objectiveId===objective.id);
@@ -4031,16 +4221,45 @@ function createGameServer(io, options = {}) {
     }
   }
 
+  function advanceTramEncounter(now,humans){
+    const line=gameMap.harbor.tram;
+    if(strikeState.phase==='transit'){
+      if(now>=harborTram.finishAt(line,strikeState.tram)){
+        strikeState={...strikeState,tram:{...strikeState.tram,arrived:true}};
+        completeStrikeEncounter(now);
+      }
+      return;
+    }
+    const aboard=humans.filter(p=>harborTram.aboard(line,p));
+    if(aboard.length===humans.length){
+      const tram={startedAt:now,riders:aboard.map(p=>p.id),signals:[],arrived:false};
+      for(const p of aboard){p.tramAt=now;p.ceilingHeight=line.startHeight+line.headroom;}
+      strikeState={...strikeState,phase:'transit',objective:'Ride to Pilot Quay',startedAt:now,tram};
+      gameMap.objective=strikeState.objective;
+      publishStrikeState();queueSnapshot();
+    }else if(strikeState.aboard!==aboard.length||strikeState.crew!==humans.length){
+      strikeState={...strikeState,aboard:aboard.length,crew:humans.length};publishStrikeState();
+    }
+  }
+
   function advanceStrike(now) {
     if(gameMap.activity!=='strike'||!strikeState||strikeState.complete)return;
+    syncHarborTram(now);
+    const bridge=gameMap.harbor?.bridge;
+    const release=bridge&&strikeState.openedAtById?.[bridge.releaseId];
+    if(release!=null&&bridge&&!strikeState.openedIds.includes(bridge.id)&&now-release>=bridge.travelMs) {
+      setStrikeDoors(bridge.id,true);publishStrikeState();
+    }
     advanceStrikeRevives(now);
     refreshStrikeActorZones();
     const humans=activePlayers.filter(player=>player.alive&&!player.isBot);
     if(!humans.length){maybeTriggerGameOver();return;}
     const encounter=gameMap.strikeEncounters?.[strikeState.encounterIndex];if(!encounter)return;
+    if(encounter.type==='tram'){advanceTramEncounter(now,humans);return;}
     if(['staging','combat'].includes(strikeState.phase))spawnDueStrikeGroups(encounter,
       Math.max(0,(strikeState.encounterPhase||1)-1),now);
-    if(strikeState.phase==='travel'&&humans.some(player=>strikeAnyVolumeContains(encounter.triggers||encounter.trigger,player)))
+    if(strikeState.phase==='travel'&&(!encounter.requiresOpen||strikeState.openedIds.includes(encounter.requiresOpen))&&
+      humans.some(player=>strikeAnyVolumeContains(encounter.triggers||encounter.trigger,player)))
       beginStrikeEncounter(now);
     else if(strikeState.phase==='staging'&&(now>=(strikeState.safeUntil||0)||
       !humans.some(player=>strikeAnyVolumeContains(encounter.safeArrival??encounter.trigger,player))))
@@ -4069,6 +4288,7 @@ function createGameServer(io, options = {}) {
     const humans=activePlayers.filter(p=>!p.isBot&&p.alive);
     if(gameMap.mode!=='pve'||gameMap.activity==='strike'||!['combat','ready'].includes(floorState.phase)||!humans.length||
       activePlayers.some(p=>p.isBot&&p.alive)||!humans.every(p=>inElevator(p,gameMap)))return false;
+    if (speedrun && floorState.phase === 'combat') markFloorCleared(now);
     floorState={...floorState,phase:'riding',startedAt:now};
     grenades.length=0;guardianProjectiles.length=0;pickups.length=0;queueSnapshot();
     for(const p of activePlayers)p.grenadeChargeAt=null;
@@ -4107,6 +4327,7 @@ function createGameServer(io, options = {}) {
       const next = createPveMap(undefined, gameMap.floor+1,recentTerrain);
       recentTerrain=[...recentTerrain.slice(-1),next.map.composition];
       gameMap = next.map;
+      if (speedrun) gameMap.activity = 'speedrun';
       pveEncounterActive=false;
       // Preserve cabin-local position and view across the hidden half-turn.
       for(const p of humans) {
@@ -4144,7 +4365,7 @@ function createGameServer(io, options = {}) {
         buff:rollPveBuff(gameMap.seed,gameMap.floor)};
       applyFloorHealthBuff();
       io.emit('floorStarting',{players:activePlayers.map(playerSnapshot),walls:gameWalls,map:gameMap,
-        state:{...floorState,serverNow:now}});
+        state:floorStatePacket(now)});
     } else if (floorState.phase === 'opening' && now-floorState.startedAt >= LIFT_TIMING.open) {
       floorState = {...floorState,phase:'combat',startedAt:now};publishFloorState();
     }

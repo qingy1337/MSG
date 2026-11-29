@@ -226,6 +226,11 @@ test('shotgun has a selectable registry entry, free default skin and detailed mo
         const width=bounds.max.x-bounds.min.x;
         assert.ok(width>length*0.24&&width<length*0.255,
           'the complete dragon shotgun is wider without becoming bulky');
+      } else if(skin.key==='shotgun_undertone') {
+        assert.equal(model.getObjectsByProperty('name','tuned-bronze-barrel').length,2);
+        assert.equal(model.getObjectsByProperty('name','muzzle-bore').length,2);
+        assert.ok(model.getObjectByName('pump').getObjectByName('barrel-cradle'));
+        assert.notEqual(shotgunMuzzleStyle(skin.key,0).color,shotgunMuzzleStyle(skin.key,1).color);
       } else {
         for(const name of ['barrel','magazine-tube','stock'])assert.ok(model.getObjectByName(name));
       }

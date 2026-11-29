@@ -67,7 +67,7 @@
   }
   function perksEnabled(rules) {
     const mode=rules?.mode??rules;
-    return mode==='pve'||(mode==='pvp'&&rules?.pvpPerks===true);
+    return mode==='pve'||mode==='strike'||(mode==='pvp'&&rules?.pvpPerks===true);
   }
   function effects(stats,rules) {
     if(!perksEnabled(rules))return {health:0,regen:0,speed:0,charge:0,fireRate:0,airDash:false};

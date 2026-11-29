@@ -1,4 +1,5 @@
 import { Arena3D,resolveViewPlayer } from './arena3d.js';
+import {createHarborAudio} from './harborAudio.mjs';
 import { SnapshotMotion } from './snapshotMotion.mjs';
 import { InputPrediction } from './inputPrediction.mjs';
 import {createGrenadeHud} from './grenadeHud.mjs';
@@ -20,6 +21,12 @@ const snapshotMotion=new SnapshotMotion();
 let lastSnapshotSequence=0;
 
 const canvas = document.getElementById('game-canvas');
+const harborAudio=createHarborAudio();
+let ferryCalled=false;
+canvas.addEventListener('pointerdown',async()=>{
+  await harborAudio.unlock();
+  if(gameActive&&gameMap.harbor&&!ferryCalled){ferryCalled=true;harborAudio.ferry(.35);}
+});
 const playersAliveInfo = document.getElementById('players-alive');
 const gameMessage = document.getElementById('game-message');
 const pveBuffBanner=document.getElementById('pve-buff-banner');
@@ -42,8 +49,42 @@ const killFeed=document.getElementById('kill-feed');
 const killFeedTimers=new Map();
 const pveWipe=document.getElementById('pve-wipe');
 const pveWipeFloor=document.getElementById('pve-wipe-floor');
+const pveWipeKicker=document.getElementById('pve-wipe-kicker');
+const pveWipeTitle=document.getElementById('pve-wipe-title');
+const pveWipeNote=document.getElementById('pve-wipe-note');
 const retryFloorBtn=document.getElementById('retry-floor-btn');
 const leaveWipeBtn=document.getElementById('leave-wipe-btn');
+const speedrunHud=document.getElementById('speedrun-hud');
+const speedrunClock=document.getElementById('speedrun-clock');
+const speedrunSplit=document.getElementById('speedrun-split');
+const endSpeedrunBtn=document.getElementById('end-speedrun-btn');
+let speedrunTiming=null;
+
+function displayedSpeedrunTime(now) {
+  const { elapsedMs, receivedAt, finished } = speedrunTiming;
+  return finished ? elapsedMs : elapsedMs + Math.max(0, now - receivedAt);
+}
+
+function updateSpeedrunClock(now) {
+  if (!speedrunTiming) return;
+  const time = formatSpeedrunTime(displayedSpeedrunTime(now));
+  if (speedrunClock.textContent !== time) speedrunClock.textContent = time;
+}
+
+function applySpeedrunTiming(timing) {
+  if (speedrunHud.hidden || !timing) return;
+  const receivedAt = performance.now();
+  const { elapsedMs, finished } = timing;
+  speedrunTiming = { receivedAt, finished,
+    elapsedMs: finished ? elapsedMs : Math.max(elapsedMs, displayedSpeedrunTime(receivedAt)) };
+  const split = timing.lastSplit;
+  const label = split ? `Floor ${split.floor} · ${formatSpeedrunTime(split.elapsedMs)}${split.personalBest ? ' · PB' : ''}` : '';
+  if (speedrunSplit.textContent !== label) speedrunSplit.textContent = label;
+  speedrunSplit.hidden = !split;
+  endSpeedrunBtn.hidden = locked() || timing.finished;
+  updateSpeedrunClock(receivedAt);
+}
+
 const crosshair=document.getElementById('crosshair');
 const weaponReadyTrack=document.getElementById('weapon-ready-track');
 const weaponReadyFill=document.getElementById('weapon-ready-fill');
@@ -100,6 +141,7 @@ let floorState = {phase:'combat',floor:1,startedAt:0}, floorClockOffset = 0;
 let strikeState=null;
 let strikeInteractHeld=false,strikeInteractStartedAt=null;
 const isStrikeMap=(map=gameMap)=>map?.mode==='strike'||map?.activity==='strike';
+const isSpeedrunMap=(map=gameMap)=>map?.activity==='speedrun';
 const isCoopMap=(map=gameMap)=>map?.mode==='pve'||isStrikeMap(map);
 const riding = () => gameMap.mode === 'pve' && !isStrikeMap() && ['riding','opening'].includes(floorState.phase);
 const automaticWeapon=weapon=>WEAPONS[weapon]?.automatic||
@@ -160,22 +202,25 @@ function updateArenaLabel(map) {
     map.mode==='pve'?`FLOOR / ${String(map.floor||1).padStart(2,'0')}`:(map.name||'ARENA').toUpperCase();
   const subtitle=document.createElement('span');
   subtitle.textContent=strike?`ACT ${encounter?.act||strikeState?.actId||1} · ${encounter?.title||'OBJECTIVE'}`:
-    map.mode==='pve'?'LIVE SECTOR':`PVP MAP${Number.isSafeInteger(map.variant)?` · VARIANT ${map.variant+1}`:''}${map.pvpPerks?' · PERKS ON':''}`;
+    isSpeedrunMap(map)?'SPEEDRUN PVE':map.mode==='pve'?'LIVE SECTOR':
+      `PVP MAP${Number.isSafeInteger(map.variant)?` · VARIANT ${map.variant+1}`:''}${map.pvpPerks?' · PERKS ON':''}`;
   label.replaceChildren(document.createTextNode(title),subtitle);
 }
 
 function updateStrikeHud() {
   const active=isStrikeMap()&&!!strikeState;
   strikeObjectiveHud?.classList.toggle('hidden',!active);
+  strikeObjectiveHud?.classList.toggle('harbor-objective',!!gameMap?.harbor);
   if(!active){strikeBossHud?.classList.add('hidden');strikeRouteHud?.classList.add('hidden');return;}
   const encounters=gameMap.strikeEncounters||gameMap.encounters||[],index=Math.max(0,strikeState.encounterIndex||0);
   const encounter=encounters[index],act=encounter?.act||strikeState.actId||1;
   const actCount=Math.max(1,...encounters.map(value=>Number(value.act)||1));
-  const phaseLabels={travel:'ADVANCE',staging:'CONTACT',combat:'ENGAGED',intermission:'REINFORCEMENTS',
+  const phaseLabels={travel:'ADVANCE',transit:'UNDER WAY',staging:'CONTACT',combat:'ENGAGED',intermission:'REINFORCEMENTS',
     objective:'OPERATE',complete:'SECURED'};
   if(strikeAct)strikeAct.textContent=`ACT ${act} / ${actCount} · ${String(index+1).padStart(2,'0')} / ${String(Math.max(1,encounters.length)).padStart(2,'0')}`;
-  if(strikePhase)strikePhase.textContent=strikeState.phase==='objective'&&strikeState.objectiveKind==='destructible'
-    ?'DESTROY':phaseLabels[strikeState.phase]||String(strikeState.phase||'advance').toUpperCase();
+  const objectiveVerb={destructible:'DESTROY TARGET',signal:'RING BELL',hold:'REACH TARGET',interaction:'INTERACT'}[strikeState.objectiveKind];
+  if(strikePhase)strikePhase.textContent=strikeState.phase==='objective'?objectiveVerb||'OPERATE':
+    phaseLabels[strikeState.phase]||String(strikeState.phase||'advance').toUpperCase();
   // Reliable spawn packets and regular snapshots already contain the live
   // roster. Prefer it over the lower-frequency mission aggregate so the HUD
   // count drops immediately when a defender dies.
@@ -183,7 +228,11 @@ function updateStrikeHud() {
     (!player.strikeEncounterId||player.strikeEncounterId===encounter?.id)).length;
   if(strikeObjectiveText) {
     const objective=strikeState.objective||encounter?.objective||'Advance to the objective';
-    strikeObjectiveText.textContent=strikeState.phase==='combat'?
+    strikeObjectiveText.textContent=strikeState.phase==='transit'?
+      (strikeState.tram.signals.length===gameMap.harbor.tram.signalCount?'Channel call answered · approaching Pilot Quay':
+        `Ride to Pilot Quay · shoot the signal bells (${strikeState.tram.signals.length}/${gameMap.harbor.tram.signalCount})`):
+      encounter?.type==='tram'&&strikeState.crew>1?`${objective} · ${strikeState.aboard}/${strikeState.crew} aboard`:
+      strikeState.phase==='combat'?
       `${objective} · ${liveHostiles} ${liveHostiles===1?'HOSTILE':'HOSTILES'}`:
       strikeState.phase==='objective'&&strikeState.objectiveKind==='destructible'?
         `${objective} · ${Math.ceil(Math.max(0,strikeState.objectiveHealth||0))} HP`:objective;
@@ -200,13 +249,15 @@ function updateStrikeHud() {
     const metres=Math.hypot(dx*.05,dy*.05,vertical);
     const distance=metres>=100?Math.round(metres):metres>=10?Math.round(metres):metres.toFixed(1);
     const verbs={travel:'FOLLOW ROUTE',staging:'RALLY POINT',combat:beacon.kind==='hostile'?'LAST HOSTILE':'OBJECTIVE AREA',
-      intermission:'HOLD POSITION',objective:strikeState.objectiveKind==='destructible'?'DESTROY TARGET':'INTERACT'};
+      intermission:'HOLD POSITION',objective:objectiveVerb||'OBJECTIVE'};
     if(strikeRouteArrow)strikeRouteArrow.textContent=arrows[direction];
-    if(strikeRouteLabel)strikeRouteLabel.textContent=`${verbs[strikeState.phase]||'OBJECTIVE'} · ${String(beacon.label||encounter?.title||'TARGET').toUpperCase()}`;
+    const destination=beacon.label&&beacon.label!==strikeState.objective?beacon.label:encounter?.title;
+    if(strikeRouteLabel)strikeRouteLabel.textContent=[verbs[strikeState.phase]||'OBJECTIVE',destination?.toUpperCase()].filter(Boolean).join(' · ');
     if(strikeRouteDistance)strikeRouteDistance.textContent=`${distance} m${vertical>1.5?' ▲':vertical< -1.5?' ▼':''}`;
   }
   let local=.04;
-  if(strikeState.phase==='staging')local=.12;
+  if(strikeState.phase==='transit')local=HarborTram.sample(gameMap.harbor.tram,strikeState.tram,Date.now()+floorClockOffset).u;
+  else if(strikeState.phase==='staging')local=.12;
   else if(strikeState.phase==='combat') {
     const total=Math.max(1,strikeState.totalEnemyCount||strikeState.phaseEnemyTotal||strikeState.enemyCount||1);
     const defeated=Math.max(0,strikeState.defeatedEnemyCount||0);
@@ -353,6 +404,7 @@ function releaseMouse() {
 
 window.initGame = function initGame(gamePlayers, gameWalls, map = DEFAULT_MAP, serverNow) {
   stop(); clearTimeout(returnTimer); clearTimeout(messageTimer);
+  ferryCalled=false;
   pveWipe?.classList.add('hidden');
   if(Number.isFinite(serverNow))floorClockOffset=serverNow-Date.now();
   players = gamePlayers.map(hydrateSpawnTiming); walls = gameWalls; localPlayer = players.find(p => p.id === socket.id);
@@ -360,6 +412,12 @@ window.initGame = function initGame(gamePlayers, gameWalls, map = DEFAULT_MAP, s
   sniperShotTimes.clear();previousReadyWeapon='';previousReadyPercent=-1;weaponReadyTrack.hidden=true;
   inputPrediction.reset(Date.now());jumpRequested=false;
   gameMap = map; mapSolids = [...walls, ...map.terrain];
+  speedrunHud.hidden = !isSpeedrunMap(map);
+  if (!speedrunHud.hidden) speedrunTiming = { elapsedMs: 0, receivedAt: performance.now(), finished: false };
+  speedrunClock.textContent = formatSpeedrunTime(0);
+  speedrunSplit.hidden = true;
+  endSpeedrunBtn.hidden = speedrunHud.hidden || locked();
+  endSpeedrunBtn.disabled = false;
   if(minimapLegend)minimapLegend.textContent=isStrikeMap(map)?'YOU · OBJECTIVE':'YOU ONLY';
   strikeState=null;updateStrikeHud();
   cancelStrikeInteraction(false);
@@ -379,13 +437,15 @@ window.initGame = function initGame(gamePlayers, gameWalls, map = DEFAULT_MAP, s
       `The arena failed to load: ${detail}`;
     message.classList.remove('hidden'); console.error(error); return;
   }
-  gameActive = true; pitch = 0; dirty = false; lastShotAt = -Infinity; lastUpdateAt = 0; previousTime = 0;
+  gameActive = true; pitch = map.spawnPitch || 0; dirty = false; lastShotAt = -Infinity; lastUpdateAt = 0; previousTime = 0;
   lookPrompt.hidden = false;
   updateGameInfo(); frame = requestAnimationFrame(gameLoop);
 };
 
 function stop() {
+  harborAudio.stopLine();
   gameActive = false; releaseMouse(); cancelAnimationFrame(frame);
+  speedrunTiming=null;speedrunHud.hidden=true;
   pveBuffBanner.hidden=true;clearTimeout(pveBuffTimer);lastPveBuffRoom=null;
   weaponReadyTrack.hidden=true;previousReadyWeapon='';
   updateDashHud(null);
@@ -412,10 +472,15 @@ function update(dt, now) {
   const magnitude = Math.max(1,Math.hypot(dx,dy));
   if(dt>0){
     const input=inputPrediction.record(dx/magnitude,dy/magnitude,dt,jumpRequested,localPlayer.movementEpoch||0,dashRequested);
-    applyMovementInput(localPlayer,input,gameMap,mapSolids,inputPrediction.time,travelCabin());
+    applyLocalMovement(localPlayer,input,inputPrediction.time);
     jumpRequested=false;dashRequested=false;dirty=true;
   }
   if (dirty && now - lastUpdateAt >= 33) sendPosition(now);
+}
+
+function applyLocalMovement(player,input,time) {
+  applyMovementInput(player,input,gameMap,mapSolids,time,travelCabin());
+  if(strikeState?.tram&&!strikeState.tram.arrived)HarborTram.confine(gameMap.harbor.tram,strikeState.tram,player);
 }
 
 function sendPosition(now) {
@@ -446,11 +511,23 @@ function gameLoop(now) {
   if(previousTime)arena.recordFrame(now-previousTime);
   const dt = previousTime ? Math.min((now - previousTime) / 1000, 0.05) : 0;
   previousTime = now;
+  updateSpeedrunClock(now);
+  const tramTime=Date.now()+floorClockOffset,line=gameMap.harbor?.tram,trip=strikeState?.tram;
+  if(line&&trip&&!trip.arrived){
+    const pose=HarborTram.sample(line,trip,tramTime);
+    HarborTram.updateSolids(gameMap,pose);HarborTram.carry(line,trip,localPlayer,tramTime,pose);
+  }
   if(!riding())updateCargoLifts(gameMap,players,Date.now()+floorClockOffset);
   updateExitDoor(gameMap,floorState,Date.now()+floorClockOffset);
   update(dt, now);
   arena.animateElevator(floorState, Date.now()+floorClockOffset);
-  const renderedPlayers=snapshotMotion.sample(players,socket.id,now);
+  let renderedPlayers=snapshotMotion.sample(players,socket.id,now);
+  if(line&&trip&&tramTime<HarborTram.finishAt(line,trip)+300){
+    renderedPlayers=renderedPlayers.map(p=>{
+      if(p.id===socket.id||!trip.riders.includes(p.id))return p;
+      const view={...p};HarborTram.carry(line,trip,view,tramTime);return view;
+    });
+  }
   const viewed=resolveViewPlayer(renderedPlayers,socket.id);
   updateWeaponReady(viewed,now);
   const bloom=viewed?.alive?weaponBloomRadians(viewed.weapon,viewed,inputPrediction.time):0;
@@ -542,7 +619,7 @@ window.addEventListener('keyup', e => {
 window.addEventListener('blur', releaseMouse);
 document.addEventListener('visibilitychange', () => { if (document.hidden) { cancelGrenade();cancelStrikeInteraction();resetMinigunSpool();keys.clear();stopAutomaticFire();firing = false;dashRequested=false; } });
 document.addEventListener('mousemove', e => {
-  if (!locked() || !gameActive || !localPlayer?.alive) return;
+  if (!locked() || (!gameActive&&!strikeState?.complete) || !localPlayer?.alive) return;
   const sensitivity = mouseSensitivitySettings.getSensitivity();
   localPlayer.angle += e.movementX * sensitivity;
   pitch = Math.max(-1.35, Math.min(1.35, pitch - e.movementY * sensitivity));
@@ -555,6 +632,7 @@ document.addEventListener('pointerlockchange', () => {
   if(!locked())resetMinigunSpool();
   stopAutomaticFire();firing = false;keys.clear();dashRequested=false;
   lookPrompt.hidden = locked() || !gameActive || !localPlayer?.alive;
+  endSpeedrunBtn.hidden = speedrunHud.hidden || locked() || speedrunTiming?.finished === true;
 });
 document.addEventListener('pointerlockerror', () => {
   lookPrompt.textContent = 'Mouse capture unavailable · Click to retry'; lookPrompt.hidden = false;
@@ -590,9 +668,7 @@ function updateGameInfo() {
     const encounter=(gameMap.strikeEncounters||gameMap.encounters||[])[strikeState?.encounterIndex||0];
     const hostiles=players.filter(player=>player.alive&&player.isBot&&
       (!player.strikeEncounterId||player.strikeEncounterId===encounter?.id)).length;
-    const objectiveHint=strikeState?.phase==='objective'?
-      strikeState.objectiveKind==='destructible'?' · DESTROY TARGET':' · INTERACT':'';
-    playersAliveInfo.textContent = `${alive} FIRETEAM ACTIVE · ${hostiles} HOSTILES${objectiveHint}`;
+    playersAliveInfo.textContent = `${alive} FIRETEAM ACTIVE · ${hostiles} HOSTILES`;
     updateStrikeHud();
     return;
   }
@@ -632,8 +708,17 @@ socket.on('gameState', (updated,meta) => {
   if (gameActive && predicted?.alive && localPlayer?.alive) {
     localPlayer.angle = predicted.angle;
     inputPrediction.reconcile(localPlayer,predicted,meta?.serverNow??Date.now()+floorClockOffset,
-      (player,input,time)=>applyMovementInput(player,input,gameMap,mapSolids,time,travelCabin()),
-      player=>{if(!riding())updateCargoLifts(gameMap,[player],Date.now()+floorClockOffset);});
+      applyLocalMovement,
+      player=>{
+        const clock=Date.now()+floorClockOffset;
+        if(!riding())updateCargoLifts(gameMap,[player],clock);
+        const line=gameMap.harbor?.tram,trip=strikeState?.tram;
+        if(line&&trip){
+          const pose=HarborTram.sample(line,trip,clock);
+          if(!trip.arrived)HarborTram.updateSolids(gameMap,pose);
+          HarborTram.carry(line,trip,player,clock,pose);
+        }
+      });
   }
   updateGameInfo();
 });
@@ -661,8 +746,16 @@ socket.on('playersAdded',added=>{
 });
 socket.on('strikeState',state=>{
   if(!isStrikeMap()||!state)return;
+  const previousTrip=strikeState?.tram;
   strikeState={...(strikeState||{}),...state};
-  if(Number.isFinite(state.serverNow))floorClockOffset=state.serverNow-Date.now();
+  if(Number.isFinite(state.serverNow)&&(!previousTrip||previousTrip.arrived))floorClockOffset=state.serverNow-Date.now();
+  if(state.tram&&!previousTrip&&gameMap.harbor?.tram)harborAudio.depart(gameMap.harbor.tram);
+  if(state.tram?.arrived&&!previousTrip?.arrived&&gameMap.harbor?.tram){
+    const line=gameMap.harbor.tram,end=HarborTram.finishAt(line,state.tram);
+    const pose=HarborTram.sample(line,state.tram,end);
+    HarborTram.updateSolids(gameMap,pose);HarborTram.carry(line,state.tram,localPlayer,end,pose);
+    harborAudio.dock(state.tram.signals.length===line.signalCount);
+  }
   syncStrikeCollision(strikeState);
   arena?.setMissionState(strikeState);
   updateStrikeHud();updateGameInfo();
@@ -693,12 +786,20 @@ socket.on('strikeComplete',state=>{
   strikeState={...(strikeState||{}),...state,phase:'complete',complete:true};
   arena?.setMissionState(strikeState);updateStrikeHud();
   const coins=state.reward?.coins||0;
-  gameMessage.textContent=`STRIKE COMPLETE${coins?` · +${coins} COINS`:''}`;
+  const dropped=state.reward?.skinDrops?.[socket.id]==='shotgun_undertone';
+  gameMessage.textContent=`${gameMap.name} · Strike complete${coins?` · +${coins} coins`:''}${dropped?' · Undertone unlocked':''}`;
 });
-socket.on('shotFired', shot => { if (arena && gameActive) {recordSniperShot(shot);arena.shot(shot);} });
+function presentShot(shot){
+  recordSniperShot(shot);arena.shot(shot);
+  if(shot.weaponSkinKey==='shotgun_undertone'){
+    const range=Math.hypot((localPlayer?.x??shot.x)-shot.x,(localPlayer?.y??shot.y)-shot.y);
+    harborAudio.ring(shot.shotgunBarrel%2?392:294,.64/(1+range/240),.49);
+  }
+}
+socket.on('shotFired', shot => { if (arena && gameActive) presentShot(shot); });
 socket.on('shotsFired',shots=>{
   if(!arena||!gameActive||!Array.isArray(shots))return;
-  for(const shot of shots){recordSniperShot(shot);arena.shot(shot);}
+  for(const shot of shots)presentShot(shot);
 });
 socket.on('weaponSwitched',data=>{
   const player=players.find(p=>p.id===data?.id);
@@ -708,13 +809,27 @@ socket.on('weaponSwitched',data=>{
   if(arena&&gameActive)arena.weaponSwitched(data.id);
 });
 socket.on('grenadeExploded',data=>{if(arena&&gameActive)arena.grenadeExplosion(data);});
-socket.on('strikeObjectiveDestroyed',data=>{if(arena&&gameActive)arena.strikeReactorExplosion(data);});
+socket.on('harborBell',data=>{
+  if(!gameActive||!gameMap.harbor)return;
+  arena.harbor?.ring(data.id,data.at);
+  const index=gameMap.signalBells.findIndex(bell=>bell.id===data.id);
+  const distance=Math.hypot((localPlayer?.x??data.x)-data.x,(localPlayer?.y??data.y)-data.y);
+  const bell=gameMap.signalBells[index];
+  harborAudio.ring(bell?.note||[370,311,277,440,330,196,247][index]||294,1/(1+distance/(bell?.channel?1300:500)));
+});
+socket.on('strikeObjectiveDestroyed',data=>{
+  if(!arena||!gameActive)return;
+  if(data.id==='great-release'){harborAudio.ring(123.47,1.4,2.6);harborAudio.ferry(1.85);}
+  else if(data.id==='brake-nest')harborAudio.ring(82.4,.68,.56);
+  else arena.strikeReactorExplosion(data);
+});
 socket.on('grenadeThrown',data=>{if(arena&&gameActive)arena.setGrenades([data],data.serverNow,false);});
 socket.on('guardianProjectile',data=>{if(arena&&gameActive)arena.setGuardianProjectiles([data],data.serverNow,false);});
 socket.on('guardianExplosion',data=>{if(arena&&gameActive)arena.guardianExplosion(data);});
 function applyFloorState(state) {
   cancelGrenade();
   floorState=state;floorClockOffset=state.serverNow-Date.now();
+  applySpeedrunTiming(state.speedrun);
   showPveBuff(state);
   clearTimeout(messageTimer);
   if(riding()){firing=false;resetMinigunSpool();dirty=false;jumpRequested=false;dashRequested=false;inputPrediction.reset(state.serverNow);}
@@ -752,6 +867,7 @@ socket.on('floorStarting',data=>{
 });
 function eliminatedMessage() {
   return isStrikeMap()?'Downed · A teammate can revive your shell with E':
+    isSpeedrunMap()?'Run ended':
     gameMap.mode==='pve'?'Spectating · You’ll respawn next floor if your team survives':'You were eliminated · Spectating';
 }
 socket.on('playerKilled', (id,death,kill) => {
@@ -779,10 +895,13 @@ socket.on('gameOver', winner => {
   // Match lifecycle events are scoped server-side as well, but this guard
   // protects a newly joined lobby from any stale/in-flight result packet.
   if (!gameActive) return;
-  gameActive = false; releaseMouse(); lookPrompt.hidden = true; clearTimeout(messageTimer);
   const strikeVictory=isStrikeMap()&&winner?.strike;
-  gameMessage.textContent = strikeVictory?`STRIKE COMPLETE · ${(winner.name||gameMap.name||'STRIKE').toUpperCase()}`:
-    winner?.result==='draw'?'Round over · Draw':`Game over · ${winner.name} wins!`; clearTimeout(returnTimer);
+  gameActive=false;
+  if(!strikeVictory)releaseMouse();
+  lookPrompt.hidden=true;clearTimeout(messageTimer);
+  if(!strikeVictory||!strikeState?.complete)gameMessage.textContent = strikeVictory?'Strike complete':
+    winner?.result==='draw'?'Round over · Draw':`Game over · ${winner.name} wins!`;
+  clearTimeout(returnTimer);
   returnTimer = setTimeout(() => {
     returnTimer = null;
     stop(); window.returnToHome?.();
@@ -792,7 +911,15 @@ socket.on('floorState',state=>{
   if(!gameActive||gameMap.mode!=='pve'||state?.phase!=='wiped')return;
   releaseMouse();lookPrompt.hidden=true;clearTimeout(messageTimer);
   gameMessage.textContent='';
-  if(pveWipeFloor)pveWipeFloor.textContent=`Floor ${state.floor||gameMap.floor||1} is ready for another attempt.`;
+  const floor = state.floor || gameMap.floor || 1;
+  const run = state.speedrun;
+  pveWipeKicker.textContent = run ? 'SPEEDRUN PVE' : 'FIRETEAM DOWN';
+  pveWipeTitle.textContent = run ? 'Run ended' : 'Sector lost';
+  pveWipeFloor.textContent = run ? `Floor ${floor} · ${formatSpeedrunTime(run.elapsedMs)}` :
+    `Floor ${floor} is ready for another attempt.`;
+  pveWipeNote.textContent = run ? (run.lastSplit ? 'Completed floors count toward your records.' : 'Clear floor 1 to set your first split.') :
+    'Any teammate can restart the same map for everyone.';
+  retryFloorBtn.hidden = !!run;
   pveWipe?.classList.remove('hidden');
 });
 retryFloorBtn?.addEventListener('click',()=>{
@@ -804,11 +931,16 @@ retryFloorBtn?.addEventListener('click',()=>{
     retryFloorBtn.textContent='Retry floor';
   });
 });
-leaveWipeBtn?.addEventListener('click',()=>{
-  socket.emit('lobby:leave',{},result=>{
-    if(!result?.ok)return;
-    stop();window.returnToHome?.();
+function returnFromPve(button) {
+  button.disabled = true;
+  socket.timeout(4000).emit('lobby:leave', {}, (error, result) => {
+    button.disabled = false;
+    if (error || !result?.ok) return;
+    // A whole-match reset may already have returned this player home.
+    if (gameActive || !speedrunHud.hidden) { stop(); window.returnToHome?.(); }
   });
-});
+}
+leaveWipeBtn?.addEventListener('click',()=>returnFromPve(leaveWipeBtn));
+endSpeedrunBtn.addEventListener('click',()=>returnFromPve(endSpeedrunBtn));
 socket.on('resetGame', stop);
 socket.on('disconnect', () => { stop(); gameMessage.textContent = 'Connection lost. Reconnect to join another match.'; });

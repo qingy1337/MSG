@@ -52,6 +52,14 @@ const WEAPON_SKINS = {
         {type:'line',fromX:0.75,fromY:0,toX:1,toY:0,lineWidth:7,color:'#a8171d',outlineColor:'#f5c84b'},
       ],
     },
+    {
+      key:'shotgun_undertone',weaponKey:'shotgun',name:'Undertone',strikeDrop:'The bels',
+      description:'Cast-bronze twin barrels in a blue enamel cradle. Each barrel sounds its own note.',
+      bulletColor:'#e2b875',shapes:[
+        {type:'line',fromX:0,fromY:0,toX:1,toY:0,lineWidth:7,color:'#ab8a55'},
+        {type:'line',fromX:.1,fromY:0,toX:.58,toY:0,lineWidth:10,color:'#235974'},
+      ],
+    },
   ],
   pistol: [
     {

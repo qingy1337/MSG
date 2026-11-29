@@ -97,6 +97,9 @@
                                 <button class="mode-choice" data-mode="pve">
                                     <strong>Endless PvE</strong><small>Co-op floor survival</small>
                                 </button>
+                                <button class="mode-choice" data-mode="speedrun">
+                                    <strong>Speedrun PvE</strong><small>Solo against the clock</small>
+                                </button>
                             </div>
                             <button id="play-btn" class="play-button"><i>PLAY</i></button>
                         </div>
@@ -115,6 +118,39 @@
                             <div class="career-record-heading"><span>Weapon record</span><span>Kills</span></div>
                             <div id="weapon-kill-list" class="weapon-kill-list"></div>
                             <div class="career-grenades"><span>Grenades thrown</span><strong id="grenades-thrown-value">0</strong></div>
+                        </section>
+                        <section class="speedrun-records" aria-labelledby="speedrun-records-title">
+                            <div class="speedrun-records-heading">
+                                <h2 id="speedrun-records-title">Speedrun records</h2>
+                                <div class="speedrun-floor-control">
+                                    <select id="speedrun-floor-select" aria-label="Leaderboard floor">
+                                        <option value="2">Floor 2</option>
+                                        <option value="5">Floor 5</option>
+                                        <option value="10">Floor 10</option>
+                                        <option value="20">Floor 20</option>
+                                        <option value="50">Floor 50</option>
+                                        <option value="other">Other floor…</option>
+                                    </select>
+                                </div>
+                            </div>
+                            <form id="speedrun-floor-form" class="speedrun-floor-form" novalidate hidden>
+                                <div class="speedrun-floor-editor">
+                                    <button id="speedrun-floor-prev" type="button" aria-label="Previous floor"></button>
+                                    <input id="speedrun-floor-input" type="number" inputmode="numeric" aria-label="Floor number"
+                                           min="2" max="9007199254740991" step="1">
+                                    <button id="speedrun-floor-next" type="button" aria-label="Next floor"></button>
+                                </div>
+                            </form>
+                            <div id="speedrun-board" class="speedrun-board">
+                                <div id="speedrun-records-state" class="speedrun-records-state">
+                                    <p id="speedrun-records-status" role="status">Loading times…</p>
+                                    <button id="speedrun-records-retry" type="button" hidden>Retry</button>
+                                </div>
+                                <table id="speedrun-records-table" aria-label="Fastest players" hidden>
+                                    <thead><tr><th scope="col" aria-label="Rank">#</th><th scope="col">Player</th><th scope="col">Best time</th></tr></thead>
+                                    <tbody id="speedrun-records-list"></tbody>
+                                </table>
+                            </div>
                         </section>
                         <div class="panel-heading">
                             <div>
@@ -251,14 +287,20 @@
                         <div id="dash-hud" hidden><kbd id="armor-hud-key">SHIFT</kbd><span id="dash-hud-label">Air dash</span><i><b id="dash-hud-fill"></b></i></div>
                         <div id="weapon-ready-track" role="progressbar" aria-label="Weapon ready" aria-valuemin="0" aria-valuemax="100" aria-valuenow="100" hidden><div id="weapon-ready-fill"></div></div>
                         <section id="pve-wipe" class="pve-wipe hidden" aria-live="polite">
-                            <span class="pve-wipe-kicker">FIRETEAM DOWN</span>
-                            <h2>Sector lost</h2>
+                            <span id="pve-wipe-kicker" class="pve-wipe-kicker">FIRETEAM DOWN</span>
+                            <h2 id="pve-wipe-title">Sector lost</h2>
                             <p id="pve-wipe-floor">Floor 1 is ready for another attempt.</p>
                             <div class="pve-wipe-actions">
                                 <button id="retry-floor-btn" type="button">Retry floor</button>
                                 <button id="leave-wipe-btn" type="button">Return home</button>
                             </div>
-                            <small>Any teammate can restart the same map for everyone.</small>
+                            <small id="pve-wipe-note">Any teammate can restart the same map for everyone.</small>
+                        </section>
+                        <section id="speedrun-hud" aria-label="Speedrun timer" hidden>
+                            <span>RUN TIME</span>
+                            <span id="speedrun-clock">00:00.00</span>
+                            <small id="speedrun-split" role="status" hidden></small>
+                            <button id="end-speedrun-btn" type="button" hidden>End run</button>
                         </section>
                         <div id="strike-interact" class="strike-interact hidden" role="progressbar" aria-label="Objective interaction" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0">
                             <span class="strike-interact-ring"><b>E</b></span>
@@ -306,6 +348,7 @@
     <script src="pvpMaps.js"></script>
     <script src="skins.js"></script>
     <script src="skinRendering.js"></script>
+    <script src="speedrunUi.js"></script>
     <script src="waiting.js"></script>
     <script type="importmap">{"imports":{"three":"/vendor/three/three.module.js","three/addons/":"/vendor/three/addons/"}}</script>
     <script type="module" src="loadoutPreview.mjs"></script>

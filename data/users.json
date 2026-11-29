@@ -4,7 +4,7 @@
     "username": "qing",
     "passwordHash": "120000:527376a4c7facb358546550205746662:8803cf5b1c16b4a2f9a8f8be0478fa4bec09c8104df42842cc397818c661e2ff",
     "currencies": {
-      "Coins": 4719
+      "Coins": 5464
     },
     "skins": {
       "owned": [
@@ -37,7 +37,7 @@
       "equippedByWeapon": {
         "pistol": "pistol_cloudbreak",
         "autoRifle": "autoRifle_thunderbird",
-        "miniGun": "miniGun_midas",
+        "miniGun": "miniGun_crimson_guard",
         "sniper": "sniper_kintsugi",
         "shotgun": "shotgun_bubble_trouble"
       }
@@ -47,15 +47,15 @@
       "playerColor": "#ffffff"
     },
     "stats": {
-      "pveKills": 9447,
-      "pvpKills": 2379,
-      "grenadesThrown": 8561,
+      "pveKills": 11704,
+      "pvpKills": 2431,
+      "grenadesThrown": 9072,
       "weaponKills": {
-        "autoRifle": 161,
-        "shotgun": 652,
-        "sniper": 6556,
-        "miniGun": 1039,
-        "pistol": 2092
+        "autoRifle": 166,
+        "shotgun": 874,
+        "sniper": 8126,
+        "miniGun": 1120,
+        "pistol": 2410
       }
     },
     "armor": {
@@ -104,14 +104,63 @@
             "regen": 0.125
           },
           "acquiredAt": 1794647849185
+        },
+        {
+          "id": "697d82f6-1882-438a-b272-ca394a4d6f8b",
+          "key": "vector_chest",
+          "stats": {
+            "speed": 3.5,
+            "fireRate": 2
+          },
+          "acquiredAt": 1795919226010
+        },
+        {
+          "id": "3643110b-818a-47ba-a1be-b948179b1148",
+          "key": "vector_helmet",
+          "stats": {
+            "speed": 3.5,
+            "fireRate": 2
+          },
+          "acquiredAt": 1795919228642
+        },
+        {
+          "id": "58e2aeb6-8f5f-4ab1-9f01-71fd3365744f",
+          "key": "vector_gauntlets",
+          "stats": {
+            "speed": 3.5,
+            "fireRate": 2
+          },
+          "acquiredAt": 1795921144610
         }
       ],
       "equipped": {
-        "helmet": "6ea611ce-8aad-45d7-8cc5-79d25f330697",
-        "chest": "993170f4-8338-4467-b762-8e24527f86be",
-        "gauntlets": "bfbf434a-016e-4efe-b165-8a1e3cf22b2b",
+        "helmet": "3643110b-818a-47ba-a1be-b948179b1148",
+        "chest": "697d82f6-1882-438a-b272-ca394a4d6f8b",
+        "gauntlets": "58e2aeb6-8f5f-4ab1-9f01-71fd3365744f",
         "boots": "aef88af9-ee33-406c-a0da-0dd58d0922ba"
       }
+    },
+    "speedrunBestTimes": {
+      "2": 4163,
+      "3": 27634,
+      "4": 46247,
+      "5": 75797,
+      "6": 111757,
+      "7": 153135,
+      "8": 192319,
+      "9": 235023,
+      "10": 283360,
+      "11": 337412,
+      "12": 398864,
+      "13": 454918,
+      "14": 501752,
+      "15": 576724,
+      "16": 645543,
+      "17": 707229,
+      "18": 759032,
+      "19": 866986,
+      "20": 918502,
+      "21": 968621
     }
   },
   {
@@ -119,7 +168,7 @@
     "username": "ggg",
     "passwordHash": "120000:6e213f5bc9566e97880dca1ac766b17a:ee762808405c3234c19bd55b0fa3283dac8b6398d850c4223254b980bd8ba576",
     "currencies": {
-      "Coins": 1992
+      "Coins": 14866
     },
     "skins": {
       "owned": [
@@ -149,27 +198,27 @@
         "shotgun_imperial_dragon"
       ],
       "equippedByWeapon": {
-        "pistol": "pistol_pocket_dragon",
-        "autoRifle": "autoRifle_christmas",
+        "pistol": "pistol_kintsugi",
+        "autoRifle": "autoRifle_thunderbird",
         "miniGun": "miniGun_crimson_guard",
         "sniper": "sniper_kintsugi",
         "shotgun": "shotgun_bubble_trouble"
       }
     },
     "loadout": {
-      "primaryWeapon": "shotgun",
+      "primaryWeapon": "miniGun",
       "playerColor": "#0d628e"
     },
     "stats": {
-      "pveKills": 11498,
-      "pvpKills": 1732,
-      "grenadesThrown": 9322,
+      "pveKills": 14105,
+      "pvpKills": 1764,
+      "grenadesThrown": 10569,
       "weaponKills": {
-        "autoRifle": 2148,
-        "shotgun": 1509,
-        "sniper": 2197,
-        "miniGun": 4727,
-        "pistol": 1276
+        "autoRifle": 2153,
+        "shotgun": 1574,
+        "sniper": 2758,
+        "miniGun": 6572,
+        "pistol": 1322
       }
     },
     "armor": {
@@ -272,6 +321,15 @@
             "regen": 1
           },
           "acquiredAt": 1795841597520
+        },
+        {
+          "id": "c97f61e6-216f-46c2-9f0f-af4958097094",
+          "key": "lifeline_boots",
+          "stats": {
+            "health": 3,
+            "regen": 1
+          },
+          "acquiredAt": 1795917404002
         }
       ],
       "equipped": {
@@ -280,6 +338,24 @@
         "gauntlets": "42a3749b-c15c-4031-91d2-98248e3db0b1",
         "boots": "423a38c7-be51-4dce-842f-575f14116088"
       }
+    },
+    "speedrunBestTimes": {
+      "2": 4592,
+      "3": 29048,
+      "4": 50943,
+      "5": 88874,
+      "6": 111348,
+      "7": 143696,
+      "8": 179284,
+      "9": 212955,
+      "10": 250574,
+      "11": 323350,
+      "12": 372825,
+      "13": 422315,
+      "14": 473189,
+      "15": 592189,
+      "16": 660724,
+      "17": 727177
     }
   },
   {
@@ -287,7 +363,7 @@
     "username": "yxli",
     "passwordHash": "120000:6e213f5bc9566e97880dca1ac766b17a:ee762808405c3234c19bd55b0fa3283dac8b6398d850c4223254b980bd8ba576",
     "currencies": {
-      "Coins": 1587
+      "Coins": 2317
     },
     "skins": {
       "owned": [
@@ -318,15 +394,15 @@
       "playerColor": "#ffc800"
     },
     "stats": {
-      "pveKills": 3027,
-      "pvpKills": 557,
-      "grenadesThrown": 2385,
+      "pveKills": 3797,
+      "pvpKills": 563,
+      "grenadesThrown": 2441,
       "weaponKills": {
-        "autoRifle": 1711,
+        "autoRifle": 2076,
         "shotgun": 19,
-        "sniper": 295,
-        "miniGun": 763,
-        "pistol": 439
+        "sniper": 471,
+        "miniGun": 960,
+        "pistol": 475
       }
     },
     "armor": {
@@ -357,14 +433,32 @@
             "fireRate": 2
           },
           "acquiredAt": 1795743792343
+        },
+        {
+          "id": "f76667f2-296a-4804-baae-7162d3a52713",
+          "key": "vector_chest",
+          "stats": {
+            "speed": 3.5,
+            "fireRate": 2
+          },
+          "acquiredAt": 1795919101305
         }
       ],
       "equipped": {
         "helmet": null,
-        "chest": "175f9a83-51d5-4485-a38e-030a7a540e01",
+        "chest": "f76667f2-296a-4804-baae-7162d3a52713",
         "gauntlets": "54c86a64-c111-4129-b49c-e28f865a464b",
         "boots": "6ef2d3da-8263-4c29-948e-e3214663f576"
       }
+    },
+    "speedrunBestTimes": {
+      "2": 7298,
+      "3": 31197,
+      "4": 55297,
+      "5": 88699,
+      "6": 124768,
+      "7": 164382,
+      "8": 205667
     }
   },
   {
@@ -372,7 +466,7 @@
     "username": "ruo",
     "passwordHash": "120000:9de7999fc787ef76db2c60df93c88dab:c054a9e1c534b36bf85cf050a4892d55008d415533ffef40d3a89c35efd74572",
     "currencies": {
-      "Coins": 15897
+      "Coins": 23008
     },
     "skins": {
       "owned": [
@@ -403,15 +497,15 @@
       "playerColor": "#c71a4e"
     },
     "stats": {
-      "pveKills": 10266,
+      "pveKills": 11318,
       "pvpKills": 490,
-      "grenadesThrown": 3529,
+      "grenadesThrown": 4071,
       "weaponKills": {
         "autoRifle": 559,
         "shotgun": 200,
-        "sniper": 8496,
+        "sniper": 9463,
         "miniGun": 330,
-        "pistol": 764
+        "pistol": 810
       }
     },
     "armor": {
@@ -477,6 +571,31 @@
         "gauntlets": "21acd5a6-2a98-46cf-a385-5e938294923e",
         "boots": "8081931e-040c-4b2a-aa2f-b85defa64976"
       }
+    },
+    "speedrunBestTimes": {
+      "2": 8993,
+      "3": 29852,
+      "4": 57776,
+      "5": 93309,
+      "6": 132227,
+      "7": 185442,
+      "8": 235241,
+      "9": 296391,
+      "10": 344643,
+      "11": 388507,
+      "12": 423690,
+      "13": 483359,
+      "14": 566194,
+      "15": 629520,
+      "16": 704608,
+      "17": 793211,
+      "18": 857247,
+      "19": 938442,
+      "20": 1008760,
+      "21": 1054082,
+      "22": 1171814,
+      "23": 1272995,
+      "24": 1376560
     }
   },
   {

@@ -18,9 +18,11 @@ import {createSpaceEnvironment} from './spaceEnvironment.mjs';
 import {createAirportEnvironment} from './airportEnvironment.mjs';
 import {createCandyEnvironment} from './candyEnvironment.mjs';
 import {createTowerEnvironment} from './towerEnvironment.mjs';
+import {createBelsEnvironment} from './belsEnvironment.mjs';
 import { createElevatorModel, poseElevator, elevatorDisplay } from './elevator.mjs';
 import { updateCharacterMotion } from './characterMotion.mjs';
 import { createOgreModel, poseOgre } from './ogre.mjs';
+import {createHarborCreature, poseHarborCreature, poseClapperDrop} from './harborCreatures.mjs';
 import {createGuardianModel,poseGuardian,createGuardianProjectile,createGuardianExplosion,poseGuardianExplosion} from './guardian.mjs';
 import {MAX_CORPSES,MAX_REMAINS,createCorpse,poseCorpse,createDeathRemains,poseDeathRemains,createGrenadePickup} from './deathEffects.mjs';
 import { FrameBudget } from './frameBudget.mjs';
@@ -383,7 +385,8 @@ export function createTerrainLabelOccluder(solid,material) {
     const alongY=solid.axis==='y',length=alongY?d:w,profile=new THREE.Shape();
     if(solid.stairs) {
       const steps=Math.max(1,solid.steps||1);
-      profile.moveTo(0,0);profile.lineTo(length,0);
+      const casing=solid.structureDepth;
+      profile.moveTo(0,casing==null?0:-casing);profile.lineTo(length,casing==null?0:h-casing);
       for(let i=steps;i>0;i--) {
         profile.lineTo(length*i/steps,h*i/steps);
         profile.lineTo(length*(i-1)/steps,h*i/steps);
@@ -735,6 +738,7 @@ export class Arena3D {
     this.sun.intensity=palette.sunIntensity??(pve?1.5:3.5);
     this.rim.intensity=palette.rimIntensity??(pve?0.65:2);
     this.cargoModels=[];this.animatedTerrain=[];this.strikeMissionState=null;
+    this.harbor=null;
     this.liftRise=0;this.liftSway=0;this.elevatorModel=null;this.arrivalModel=null;
     const width = map.width*SCALE, depth = map.height*SCALE;
     const center = world(map.width/2,map.height/2);
@@ -879,6 +883,18 @@ export class Arena3D {
     if(wallBody){wallBody.layers.enable(1);this.wallOccluders.push(wallBody);}
     const terrainBatches=new Map();
     const occluderMaterial=new THREE.MeshBasicMaterial({colorWrite:false,depthWrite:false,side:THREE.DoubleSide});
+    if(map.harbor) {
+      this.harbor=createBelsEnvironment(map,walls);
+      this.stage.add(this.harbor.root);
+      this.scene.fog=new THREE.Fog('#c4dce0',106,258);
+      for(const mesh of this.harbor.occluders){mesh.layers.enable(1);this.wallOccluders.push(mesh);}
+      for(const s of [...walls,...map.terrain]) {
+        if(s.dynamicId||s.tramPart||s.finish==='reef'||s.finish==='bell-collision'||s.kind==='rail')continue;
+        const proxy=createTerrainLabelOccluder(s,occluderMaterial);
+        this.stage.add(proxy);this.wallOccluders.push(proxy);
+      }
+      this.harbor.update(Date.now(),null);
+    }
     if(candy||tower) {
       collectStaticModel(tower?createTowerEnvironment(map,walls):createCandyEnvironment(map,walls),
         new THREE.Vector3(),terrainBatches);
@@ -1004,6 +1020,13 @@ export class Arena3D {
   }
 
   createCharacter(player, localId) {
+    const harbor = createHarborCreature(player.botType);
+    if (harbor) {
+      mergeRigidMeshes(harbor.body);
+      for (const {leg} of harbor.feet) mergeRigidMeshes(leg);
+      return this.attachCharacter(player, harbor.group, {harborModel:harbor, legs:[], arms:[],
+        weaponKey:player.weapon, weaponSkinKey:player.weaponSkinKey});
+    }
     const group = new THREE.Group();
     const warden=player.botType==='warden';
     const dread=player.botType==='dread'||warden,captain=dread&&(player.botRank==='captain'||warden);
@@ -1128,36 +1151,9 @@ export class Arena3D {
     if(!ogreModel&&!guardianModel)mergeRigidMeshes(group,new Set([dreadCore]));
     const dashWake=player.armorStats?.airDash?createSlipstreamWake():null;
     if(dashWake)group.add(dashWake);
-    // A character can contain dozens of cosmetic meshes. Only the largest
-    // silhouette pieces need to render into shadow maps.
-    const strikeCrowd=player.isBot&&(this.mapConfig.mode==='strike'||this.mapConfig.activity==='strike');
-    limitShadowCasters(group,strikeCrowd?
-      (warden?8:player.botType==='ogre'?6:player.botType==='guardian'?4:player.botType==='dread'?4:3):
-      player.botType==='ogre'?10:player.botType==='guardian'?6:warden?12:8);
-    let spawnShieldOutline=null;
-    if(this.mapConfig.mode==='pvp'&&Number.isFinite(player.spawnShieldUntil)) {
-      spawnShieldOutline=createPvpSpawnShieldOutline(group);spawnShieldOutline.visible=false;group.add(spawnShieldOutline);
-    }
-    let spawnArrival=null,spawnMaterials=[];
-    if(player.isBot&&(this.mapConfig.mode==='strike'||this.mapConfig.activity==='strike')&&
-      Number.isFinite(player.spawnRevealAt)&&player.spawnRevealAt>performance.now()-250) {
-      // Capture the actual character before attaching the additive arrival
-      // meshes, so only the body fades in while its warning column stays vivid.
-      spawnMaterials=captureMaterialization(group);
-      spawnArrival=createStrikeSpawnArrival();group.add(spawnArrival.group);
-    }
-    const label = document.createElement('div'); label.className = 'character-health';
-    const name = document.createElement('span'); name.textContent = player.name;
-    const value = document.createElement('strong');
-    const bar = document.createElement('i'); const fill = document.createElement('b'); bar.append(fill);
-    label.append(name, value, bar); this.labels.append(label); this.stage.add(group);
-    if(this.mapConfig.mode==='pve')applyAmbientZones(group,this.zoneUniforms);
-    const record = { group, legs, arms, weapon, ogreModel, guardianModel, dread, warden, wardenPresentation, dashWake,
-      dreadCore, dreadTelegraph, label, value, fill, x: player.x, y: player.y, phase: 0, recoil: 0,
-      weaponKey:player.weapon,weaponSwitchAt:this.weaponSwitchTimes?.get(player.id)??-Infinity,
-      weaponSkinKey:skin?.key,muzzleBaseX:0.27,muzzleBarrelOffset:length*0.062,
-      health: player.health ?? player.maxHealth ?? 101, damageFlash: 0, flashMaterials: this.captureFlashMaterials(group),
-      spawnArrival,spawnMaterials,spawnRevealAt:player.spawnRevealAt,spawnRestored:false,spawnShieldOutline };
+    const record=this.attachCharacter(player, group, {legs, arms, weapon, ogreModel, guardianModel, dread, warden,
+      wardenPresentation, dashWake, dreadCore, dreadTelegraph, weaponKey:player.weapon, weaponSkinKey:skin?.key,
+      muzzleBaseX:.27, muzzleBarrelOffset:length*.062});
     if (skin?.key === CLOUDBREAK) record.cloudbreak = findCloudbreakParts(weapon);
     record.muzzleFlash = createMuzzleFlash(0.1*muzzleFlashScaleForWeapon(player.weapon), skin?.key);
     record.muzzleFlash.position.set(0.27, 1.34 + muzzleLength * heavyWeaponMuzzleYOffset(skin?.key),
@@ -1172,7 +1168,40 @@ export class Arena3D {
     }
     if(skin?.key==='miniGun_crimson_guard')record.muzzleBarrelOffset=length*0.069;
     (ogreModel||guardianModel?group:weapon).add(record.muzzleFlash);
-    this.characters.set(player.id, record); return record;
+    return record;
+  }
+
+  attachCharacter(player, group, parts) {
+    // A character can contain dozens of cosmetic meshes. Only the largest
+    // silhouette pieces need to render into shadow maps.
+    const strikeCrowd=player.isBot&&(this.mapConfig.mode==='strike'||this.mapConfig.activity==='strike');
+    limitShadowCasters(group,strikeCrowd?
+      (parts.warden||player.botType==='bellEater'?8:player.botType==='ogre'?6:player.botType==='guardian'?4:player.botType==='dread'?4:3):
+      player.botType==='ogre'?10:player.botType==='guardian'?6:parts.warden?12:8);
+    let spawnShieldOutline=null;
+    if(this.mapConfig.mode==='pvp'&&Number.isFinite(player.spawnShieldUntil)) {
+      spawnShieldOutline=createPvpSpawnShieldOutline(group);spawnShieldOutline.visible=false;group.add(spawnShieldOutline);
+    }
+    let spawnArrival=null,spawnMaterials=[];
+    if(!parts.harborModel&&player.isBot&&(this.mapConfig.mode==='strike'||this.mapConfig.activity==='strike')&&
+      Number.isFinite(player.spawnRevealAt)&&player.spawnRevealAt>performance.now()-250) {
+      // Capture the actual character before attaching the additive arrival
+      // meshes, so only the body fades in while its warning column stays vivid.
+      spawnMaterials=captureMaterialization(group);
+      spawnArrival=createStrikeSpawnArrival();group.add(spawnArrival.group);
+    }
+    const label = document.createElement('div'); label.className = 'character-health';
+    const name = document.createElement('span'); name.textContent = player.name;
+    const value = document.createElement('strong');
+    const bar = document.createElement('i'); const fill = document.createElement('b'); bar.append(fill);
+    label.append(name, value, bar); this.labels.append(label); this.stage.add(group);
+    if(this.mapConfig.mode==='pve')applyAmbientZones(group,this.zoneUniforms);
+    const record = {...parts, group, label, value, fill, x:player.x, y:player.y, phase:0, recoil:0,
+      weaponSwitchAt:this.weaponSwitchTimes?.get(player.id)??-Infinity,
+      health:player.health??player.maxHealth??101, damageFlash:0, flashMaterials:this.captureFlashMaterials(group),
+      spawnArrival, spawnMaterials, spawnRevealAt:player.spawnRevealAt, spawnRestored:false, spawnShieldOutline};
+    this.characters.set(player.id, record);
+    return record;
   }
 
   captureFlashMaterials(group) {
@@ -1630,6 +1659,11 @@ export class Arena3D {
 
   render(players, localId, dt, pitch = 0, serverNow = Date.now()) {
     this.renderTime+=dt;this.shadowElapsed+=dt;
+    this.harbor?.update(serverNow,this.strikeMissionState);
+    const trip=this.strikeMissionState?.tram,line=this.mapConfig.harbor?.tram;
+    const moving=trip&&line&&!trip.arrived;
+    const tramZ=moving?globalThis.HarborTram.sample(line,trip,serverNow).z*20:null;
+    if(moving)this.shadowDirty=true;
     // Ten shadow updates per second remain visually smooth while halving the
     // most expensive multi-pass work.
     if(this.shadowElapsed>=0.1){
@@ -1660,7 +1694,8 @@ export class Arena3D {
       const viewPitch = viewed.id === localId ? pitch : 0;
       const foot=viewed.height||0;
       // Ease the view over small stair risers; jumps and large corrections stay immediate.
-      this.viewFootHeight=this.viewedId===viewed.id&&viewed.jumpStartedAt==null&&this.viewFootHeight!=null&&Math.abs(foot-this.viewFootHeight)<0.35?
+      const onTram=this.strikeMissionState?.phase==='transit'&&this.strikeMissionState.tram.riders.includes(viewed.id);
+      this.viewFootHeight=!onTram&&this.viewedId===viewed.id&&viewed.jumpStartedAt==null&&this.viewFootHeight!=null&&Math.abs(foot-this.viewFootHeight)<0.35?
         this.viewFootHeight+(foot-this.viewFootHeight)*(1-Math.exp(-24*dt)):foot;
       this.viewedId=viewed.id;
       this.camera.position.copy(world(viewed.x, viewed.y, 1.84 + this.viewFootHeight + (this.liftRise || 0) + (this.liftSway || 0),this.temp.cameraLook));
@@ -1723,10 +1758,10 @@ export class Arena3D {
       c.health = currentHealth;
       if(c.damageFlash>0||previousFlash>0)this.applyDamageFlash(c.flashMaterials,c.damageFlash);
       const materializing=poseStrikeSpawnArrival(c,performance.now());
-      updateMuzzleFlash(c.muzzleFlash, dt);
-      if(player.weapon==='shotgun')poseShotgun(c.weapon,this.renderTime-(c.shotAt??-10),this.renderTime);
+      if(c.muzzleFlash)updateMuzzleFlash(c.muzzleFlash, dt);
+      if(c.weapon&&player.weapon==='shotgun')poseShotgun(c.weapon,this.renderTime-(c.shotAt??-10),this.renderTime);
       if (c.cloudbreak) poseCloudbreak(c.cloudbreak, this.renderTime, this.renderTime - (c.shotAt ?? -10));
-      poseHeavyWeaponSkin(c.weapon,this.renderTime);
+      if(c.weapon)poseHeavyWeaponSkin(c.weapon,this.renderTime);
       if(c.weaponSkinKey==='autoRifle_thunderbird')poseAutoRifleSkin(c.weapon,this.renderTime);
       if(c.ashModel)poseAshesAndDust(c.ashModel,dt,player.alive&&
         (player.id===localId?this.minigunTriggerHeld:this.renderTime-(c.shotAt??-10)<0.22),
@@ -1735,6 +1770,10 @@ export class Arena3D {
         player.id===localId?this.minigunTriggerHeld:this.renderTime-(c.shotAt??-10)<0.22);
       c.group.visible = !!player.alive && player.id !== viewed?.id;
       if (!player.alive) continue;
+      if(moving&&trip.riders.includes(player.id)){
+        if(c.tramZ!=null)c.y+=tramZ-c.tramZ;
+        c.tramZ=tramZ;
+      }else c.tramZ=null;
       const motion=updateCharacterMotion(c,player,dt);
       c.legs.forEach((leg,i)=>{leg.rotation.x=motion.stride*(i?-1:1)*(c.ogreModel?0.7:1);});
       c.arms.forEach((arm,i)=>{arm.rotation.x=motion.stride*(i?1:-1)*(c.ogreModel?0.35:0.12);});
@@ -1742,7 +1781,7 @@ export class Arena3D {
       const elevation=physicalBase+(c.guardianModel?(player.bodyHeight||2.6)/2:0);
       const characterPosition=world(c.x,c.y,elevation+motion.bob,this.temp.character),characterRotation=-c.angle-Math.PI/2;
       if(c.group.position.distanceToSquared(characterPosition)>1e-7||Math.abs(c.group.rotation.y-characterRotation)>1e-5||
-        c.ogreModel&&player.ogreAttack||c.guardianModel||c.recoil>0)this.shadowDirty=true;
+        c.ogreModel&&player.ogreAttack||c.harborModel&&player.harborAttack||c.guardianModel||c.recoil>0)this.shadowDirty=true;
       c.group.position.copy(characterPosition);c.group.rotation.y=characterRotation;
       c.group.rotation.z=motion.sway;
       if(c.dashWake) {
@@ -1751,6 +1790,17 @@ export class Arena3D {
           c.dashWake.rotation.y=-Math.atan2(player.dashY||0,player.dashX||0)-Math.PI/2-characterRotation;
           c.dashWake.scale.z=.65+.35*Math.min(1,player.dashRemaining/.06);
         }
+      }
+      if(c.harborModel) {
+        if(player.botType==='bellEater'&&this.mapConfig.harbor?.bell) {
+          c.group.scale.y=1;
+          if(player.spawnReadyAt>serverNow) {
+            const bell=this.mapConfig.harbor.bell;
+            const hanging=world(bell.x/SCALE,(bell.z+.35)/SCALE,bell.lip+.7,this.temp.anchor);
+            poseClapperDrop(c.group,hanging,player.spawnReadyAt-serverNow);
+          }
+        }
+        poseHarborCreature(c.harborModel,player,serverNow,this.renderTime,c.speed,dt,c.phase);
       }
       if(c.ogreModel)poseOgre(c.ogreModel,player.ogreAttack,world);
       if(c.guardianModel)poseGuardian(c.guardianModel,player.guardianAttack,this.renderTime+Number(player.id.replace(/\D/g,''))*.37);
@@ -1789,11 +1839,14 @@ export class Arena3D {
           c.dreadCore.scale.setScalar(1.22+pulse*.18);
         }
       }
-      c.recoil = Math.max(0, c.recoil - dt); c.weapon.position.z = c.recoil;
-      const remoteSwap=Math.max(0,Math.min(1,(this.renderTime-c.weaponSwitchAt)/WEAPON_SWAP_SECONDS));
-      c.weapon.position.y=-0.22*Math.sin(Math.PI*remoteSwap);
-      c.weapon.rotation.x=0.25*Math.sin(Math.PI*remoteSwap);
-      const anchor=world(c.x,c.y,(player.bodyHeight||2.2)+0.2+physicalBase+motion.bob,this.temp.anchor);
+      if(c.weapon) {
+        c.recoil = Math.max(0, c.recoil - dt); c.weapon.position.z = c.recoil;
+        const remoteSwap=Math.max(0,Math.min(1,(this.renderTime-c.weaponSwitchAt)/WEAPON_SWAP_SECONDS));
+        c.weapon.position.y=-0.22*Math.sin(Math.PI*remoteSwap);
+        c.weapon.rotation.x=0.25*Math.sin(Math.PI*remoteSwap);
+      }
+      const raisedShell=player.botType==='shellback'&&player.shellOpenUntil>serverNow ? 0.31 : 0;
+      const anchor=world(c.x,c.y,(player.bodyHeight||2.2)+raisedShell+0.2+physicalBase+motion.bob,this.temp.anchor);
       const p=this.temp.projected.copy(anchor).project(this.camera);
       const body=world(c.x,c.y,physicalBase+motion.bob+(player.bodyHeight||2.2)*.5,this.temp.direction);
       const inView=c.group.visible&&p.z>=-1&&p.z<=1&&Math.abs(p.x)<=1&&Math.abs(p.y)<=1;
@@ -1802,7 +1855,7 @@ export class Arena3D {
         c.nextLabelCheck=this.renderTime+0.12+(Number(player.id.replace(/\D/g,''))%4||0)*0.01;
       }
       if(!inView)c.nextLabelCheck=0;
-      const labelHidden=materializing||!inView||c.labelOccluded;
+      const labelHidden=materializing||c.harborModel&&player.spawnReadyAt>serverNow||!inView||c.labelOccluded;
       syncCharacterLabelVisibility(c,labelHidden);
       if(!labelHidden) {
         const labelX=(p.x*.5+.5)*this.canvas.clientWidth,labelY=(-p.y*.5+.5)*this.canvas.clientHeight;
@@ -1883,6 +1936,33 @@ export class Arena3D {
 
   drawStrikeMinimap(player) {
     const ctx=this.map,width=180,height=120,sectors=this.mapConfig.strikeSectors||[],foot=player?.height||0;
+    const line=this.mapConfig.harbor?.tram,state=this.strikeMissionState;
+    if(line&&player&&state?.encounterId==='breakwater-line'){
+      const project=(x,z)=>{
+        const along=(line.startZ-z)/(line.startZ-line.endZ),side=(x-line.x)*.85;
+        return [34+along*110+side*.55,91-along*73+side*.84];
+      };
+      ctx.fillStyle='#173744';ctx.fillRect(0,0,width,height);
+      ctx.lineCap='round';
+      for(const x of [line.x,line.freightX]){
+        ctx.strokeStyle=x===line.x?'#b1bca9':'#506c70';ctx.lineWidth=x===line.x?2:1;
+        ctx.beginPath();ctx.moveTo(...project(x,line.startZ));ctx.lineTo(...project(x,line.endZ));ctx.stroke();
+      }
+      for(const z of [line.startZ,line.endZ]){
+        ctx.fillStyle='#e6c78e';const [x,y]=project(line.x,z);ctx.fillRect(x-4,y-2.5,8,5);
+      }
+      for(const s of this.mapConfig.signalBells)if(s.channel){
+        const [x,y]=project(s.x/20,s.y/20);
+        ctx.fillStyle=state.tram?.signals.includes(s.channel)?'#91f1cc':'#d7936f';
+        ctx.beginPath();ctx.arc(x,y,2.5,0,Math.PI*2);ctx.fill();
+      }
+      ctx.fillStyle='#dbe9e4';ctx.font='9px sans-serif';
+      ctx.fillText('OUTER LIGHT',9,110);ctx.fillText('PILOT QUAY',114,11);
+      ctx.save();ctx.translate(...project(player.x/20,player.y/20));ctx.rotate(player.angle+.987);
+      ctx.fillStyle='#fff9de';ctx.beginPath();ctx.moveTo(5,0);ctx.lineTo(-3.5,-3.2);
+      ctx.lineTo(-2,0);ctx.lineTo(-3.5,3.2);ctx.closePath();ctx.fill();ctx.restore();
+      ctx.lineCap='butt';return;
+    }
     const candidates=sectors.filter(sector=>{const b=sector.bounds||sector;
       return player&&player.x>=b.x&&player.x<=b.x+b.width&&player.y>=b.y&&player.y<=b.y+b.height&&
         foot>=(b.bottom??-Infinity)-.45&&foot<=(b.top??Infinity)+.45;});
@@ -1910,14 +1990,17 @@ export class Arena3D {
     const stateKey=`${sector.id}:${Math.round(foot*2)}:${(this.strikeMissionState?.openedIds||[]).join(',')}`;
     if(this.minimapCache?.key!==stateKey) {
       const canvas=document.createElement('canvas');canvas.width=width;canvas.height=height;
-      const base=canvas.getContext('2d');base.fillStyle='#100c11';base.fillRect(0,0,width,height);
+      const harbor=!!this.mapConfig.harbor;
+      const base=canvas.getContext('2d');base.fillStyle=harbor?'#142b37':'#100c11';base.fillRect(0,0,width,height);
       base.save();base.translate(ox,oy);
       for(const solid of this.mapConfig.terrain||[])if(!solid.nonPlayable&&levelVisible(solid)) {
-        base.fillStyle=solid.kind==='ramp'?'#86644c':solid.kind==='lift'?'#c54c4e':'#3b3b40';
+        if(solid.nonSolid)continue;
+        base.fillStyle=harbor?(solid.kind==='ramp'?'#b3a57a':'#437079'):
+          solid.kind==='ramp'?'#86644c':solid.kind==='lift'?'#c54c4e':'#3b3b40';
         base.fillRect(solid.x*scale,solid.y*scale,Math.max(1.2,solid.width*scale),Math.max(1.2,solid.height*scale));
       }
       for(const solid of this.walls||[])if(!solid.nonSolid&&levelVisible(solid)) {
-        base.fillStyle=solid.kind==='strikeDoor'?'#d35358':'#7f343d';
+        base.fillStyle=harbor?(solid.kind==='strikeDoor'?'#fac878':'#85a6a4'):solid.kind==='strikeDoor'?'#d35358':'#7f343d';
         base.fillRect(solid.x*scale,solid.y*scale,Math.max(1,solid.width*scale),Math.max(1,solid.height*scale));
       }
       base.restore();this.minimapCache={key:stateKey,canvas,sx:scale,sy:scale,ox,oy,sectorId:sector.id};
@@ -1946,10 +2029,10 @@ export class Arena3D {
       const offscreen=Math.abs(cx-tx)>.01||Math.abs(cy-ty)>.01;
       ctx.save();ctx.translate(cx,cy);
       if(offscreen) {
-        const angle=Math.atan2(ty-cy,tx-cx);ctx.rotate(angle);ctx.fillStyle='#ff6a62';
+        const angle=Math.atan2(ty-cy,tx-cx);ctx.rotate(angle);ctx.fillStyle=this.mapConfig.harbor?'#ffd487':'#ff6a62';
         ctx.beginPath();ctx.moveTo(6,0);ctx.lineTo(-4,-4);ctx.lineTo(-2,0);ctx.lineTo(-4,4);ctx.closePath();ctx.fill();
       } else {
-        ctx.rotate(Math.PI/4);ctx.strokeStyle='#ff8b72';ctx.lineWidth=2;
+        ctx.rotate(Math.PI/4);ctx.strokeStyle=this.mapConfig.harbor?'#ffd487':'#ff8b72';ctx.lineWidth=2;
         ctx.strokeRect(-4,-4,8,8);
       }
       ctx.restore();

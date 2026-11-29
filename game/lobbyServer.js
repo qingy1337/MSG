@@ -4,11 +4,14 @@ const {
   getUserFromCookieHeader,
   ensureUserCurrencies,
   ensureUserSkins,
+  isSpeedrunFloor,
+  speedrunLeaderboard,
 } = require('../lib/userStore');
 
 const MODES = Object.freeze({
   pvp: { id: 'pvp', name: 'Arena PvP', maxPlayers: 8 },
   pve: { id: 'pve', name: 'Endless PvE', maxPlayers: 4 },
+  speedrun: { id: 'speedrun', name: 'Speedrun PvE', maxPlayers: 1 },
 });
 
 function scopedEmitter(io, roomName) {
@@ -79,7 +82,7 @@ function createLobbyServer(io) {
       status: lobby.status,
       maxPlayers,
       floor:lobby.status==='active'&&lobby.mode==='pve'?(lobby.engine.gameMap.floor||1):undefined,
-      joinable:hasCapacity&&(lobby.status==='open'||
+      joinable:lobby.mode!=='speedrun'&&hasCapacity&&(lobby.status==='open'||
         (lobby.status==='active'&&lobby.mode==='pve'&&lobby.engine.floorState.phase!=='wiped')),
       players,
     };
@@ -87,6 +90,7 @@ function createLobbyServer(io) {
 
   function lobbyList() {
     return [...lobbies.values()]
+      .filter(lobby => lobby.mode !== 'speedrun')
       .map(publicLobby)
       .sort((a, b) => {
         if (a.status !== b.status) return a.status === 'open' ? -1 : 1;
@@ -126,7 +130,7 @@ function createLobbyServer(io) {
     }
     lobby.memberIds.clear();
     lobby.engine.close();
-    publishLobbyList();
+    if (lobby.mode !== 'speedrun') publishLobbyList();
   }
 
   function finishLobby(lobbyId) {
@@ -153,6 +157,8 @@ function createLobbyServer(io) {
     const state = socketState.get(socket.id);
     if (!lobby) return { ok: false, error: 'That fireteam is no longer available.' };
     if (!state || !socket.user) return { ok: false, error: 'Sign in before joining a fireteam.' };
+    if (lobby.mode === 'speedrun' && lobby.ownerId !== socket.id)
+      return { ok: false, error: 'Speedrun PvE is solo.' };
     const latePveJoin=lobby.status==='active'&&lobby.mode==='pve'&&lobby.engine.floorState.phase!=='wiped';
     if(lobby.status!=='open'&&!latePveJoin)
       return {ok:false,error:'That activity cannot be joined after launch.'};
@@ -181,8 +187,10 @@ function createLobbyServer(io) {
       const red=lobby.teamByPlayer.size-blue;
       lobby.teamByPlayer.set(socket.id,blue<=red?'blue':'red');
     }
-    publishLobbyState(lobby);
-    publishLobbyList();
+    if (lobby.mode !== 'speedrun') {
+      publishLobbyState(lobby);
+      publishLobbyList();
+    }
     return { ok: true, lobby: publicLobby(lobby), ...(lateJoin?{lateJoin}: {}) };
   }
 
@@ -225,7 +233,7 @@ function createLobbyServer(io) {
 
   function createLobby(socket, payload, reply) {
     const mode = payload?.mode||'pvp';
-    if(!MODES[mode])return reply?.({ok:false,error:'That activity is unavailable.'});
+    if(typeof mode!=='string'||!Object.hasOwn(MODES,mode))return reply?.({ok:false,error:'That activity is unavailable.'});
     const state = socketState.get(socket.id);
     if (!state || !socket.user) return reply?.({ ok: false, error: 'Sign in before creating a fireteam.' });
     if (state.lobbyId) return reply?.({ ok: false, error: 'Leave your current fireteam first.' });
@@ -237,8 +245,9 @@ function createLobbyServer(io) {
     const engine = createGameServer(scopedEmitter(io, roomName), {
       attachConnections: false,
       manageRooms: false,
+      speedrun: mode === 'speedrun',
       onReset: () => finishLobby(id),
-      onFloorStateChange: () => publishLobbyList(),
+      onFloorStateChange: mode === 'speedrun' ? undefined : publishLobbyList,
     });
     lobby = {
       id,
@@ -255,6 +264,14 @@ function createLobbyServer(io) {
     };
     lobbies.set(id, lobby);
     const result = joinLobby(socket, lobby, payload?.weapon);
+    if (mode === 'speedrun' && result.ok) {
+      startLobby(socket, {}, launch => {
+        if (!launch.ok) destroyLobby(id);
+        reply?.(launch.ok ? { ok: true, launched: true } : launch);
+      });
+      return;
+    }
+    if (!result.ok) destroyLobby(id);
     reply?.(result);
   }
 
@@ -298,7 +315,7 @@ function createLobbyServer(io) {
     lobby.engine.handleStartGame(socket, options);
     if (!lobby.engine.gameInProgress.status) return reply?.({ ok: false, error: 'The match could not be launched.' });
     lobby.status = 'active';
-    publishLobbyList();
+    if (lobby.mode !== 'speedrun') publishLobbyList();
     reply?.({ ok: true });
   }
 
@@ -316,11 +333,18 @@ function createLobbyServer(io) {
     }
 
     socket.on('lobby:list:request', () => socket.emit('lobby:list', lobbyList()));
+    socket.on('speedrun:leaderboard', (payload, reply) => {
+      if (typeof reply !== 'function') return;
+      if (!user) return reply({ ok: false, error: 'Sign in to view Speedrun records.' });
+      const floor = payload?.floor;
+      if (!isSpeedrunFloor(floor)) return reply({ ok: false, error: 'Choose a whole-number floor of 2 or higher.' });
+      reply({ ok: true, floor, entries: speedrunLeaderboard(floor) });
+    });
     socket.on('lobby:create', (payload, reply) => createLobby(socket, payload, reply));
     socket.on('lobby:join', (payload, reply) => handleJoinLobby(socket, payload, reply));
     socket.on('lobby:leave', (_, reply) => {
       const lobby = currentLobby(socket);
-      if (lobby?.status === 'active'&&lobby.engine.floorState.phase!=='wiped')
+      if (lobby?.status === 'active'&&lobby.mode!=='speedrun'&&lobby.engine.floorState.phase!=='wiped')
         return reply?.({ ok: false, error: 'The match is already in progress.' });
       leaveLobby(socket);
       reply?.({ ok: true });

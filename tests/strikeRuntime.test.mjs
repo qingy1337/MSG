@@ -1,8 +1,89 @@
-import {test} from 'node:test';
+import {test,after} from 'node:test';
 import assert from 'node:assert/strict';
-import server from '../game/gameServer.js';
-import lobbyModule from '../game/lobbyServer.js';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
 import wardenCombat from '../game/wardenCombat.js';
+import {createBelsMap} from '../game/belsMap.js';
+import {NavigationGraph} from '../game/navigation.js';
+import {canOccupy,supportHeight} from '../public/arenaMap.js';
+import {rayBox} from '../game/hitscan.js';
+import armor from '../public/armor.js';
+import tramMotion from '../public/harborTram.js';
+
+const strikeData=fs.mkdtempSync(path.join(os.tmpdir(),'blocks-strike-test-'));
+process.env.DATA_DIR=strikeData;
+const {default:server}=await import('../game/gameServer.js');
+const {default:lobbyModule}=await import('../game/lobbyServer.js');
+const {usersByUsername}=await import('../lib/userStore.js');
+after(()=>fs.rmSync(strikeData,{force:true,recursive:true}));
+
+const harborPoint=(x,z,height,zone)=>({x:x*20,y:z*20,height,zone});
+
+test('the cable car smoothly stops at each dock and a buffered rider stays in carriage coordinates',async()=>{
+  const {SnapshotMotion}=await import('../public/snapshotMotion.mjs');
+  const {map}=createBelsMap(),line=map.harbor.tram,ride={startedAt:1000,riders:['guest'],signals:[]};
+  const departure=ride.startedAt+line.gateMs,docking=departure+line.travelMs;
+  const pose=now=>tramMotion.sample(line,ride,now);
+  assert.equal(pose(0).rearOpen,1);assert.equal(pose(departure).rearOpen,0);
+  assert.deepEqual([pose(departure).z,pose(docking).z],[line.startZ,line.endZ]);
+  assert.equal(pose(docking).frontOpen,0);assert.equal(pose(docking+line.gateMs).frontOpen,1);
+  tramMotion.updateSolids(map,pose(departure));
+  const gate=map.terrain.find(s=>s.id==='tram-front-leaf--1'),gx=gate.x+gate.width/8;
+  assert.equal(rayBox(gx,gate.y+10,0,-1,gate,line.startHeight+.86,0),Infinity,'a shot goes through the open lattice');
+  assert.ok(Number.isFinite(rayBox(gx,gate.y+10,0,-1,gate,line.startHeight+.63,0)),'the actual diagonal stops the shot');
+  assert.ok(Math.abs(pose(departure+50).z-line.startZ)<.001&&Math.abs(pose(docking-50).z-line.endZ)<.001);
+  const t=departure+7000,buffer=new SnapshotMotion(75);
+  const standing=now=>({id:'guest',alive:true,angle:0,x:line.x*20,y:(pose(now).z+.6)*20,
+    height:pose(now).height+.32,groundHeight:pose(now).height,tramAt:now});
+  buffer.push([standing(t)],t);buffer.push([standing(t+50)],t+50);
+  const [rider]=buffer.sample([standing(t+50)],'local',t+100);
+  tramMotion.carry(line,ride,rider,t+100);
+  assert.ok(Math.abs(rider.y/20-pose(t+100).z-.6)<.0001);
+  assert.ok(Math.abs(rider.height-pose(t+100).height-.32)<.0001);
+  rider.x+=1000;tramMotion.confine(line,ride,rider);
+  assert.ok(rider.x/20<line.x+line.width/2);
+  const revived={...standing(t),tramAt:undefined},before=revived.y;
+  tramMotion.carry(line,{...ride,arrived:true},revived,docking+15000);
+  assert.equal(revived.y,before,'a later checkpoint revive does not replay the crossing');
+});
+
+test('harbor spawns fit their bodies and both bridge decks join the whole traversable route',()=>{
+  const {map,walls}=createBelsMap(4),solids=[...walls,...map.terrain];
+  assert.equal(armor.effects({health:40,speed:14,airDash:true},map).health,40);
+  for(const s of solids)if(s.dynamicId)s.nonSolid=s.kind==='strikeDoor';
+  const nav=new NavigationGraph(map,walls);
+  assert.deepEqual(nav.invalidLinks,[]);
+  const bodies={shellback:[24,1.48],riggingSkate:[21,.85],bellEater:[46,4.15]};
+  const spawns=[...map.playerSpawns,...map.strikeEncounters.flatMap(e=>[
+    ...e.checkpointSpawns,...e.spawnGroups.flatMap(g=>g.bots)])];
+  for(const p of spawns){
+    const [radius,height]=bodies[p.botType]||[11,2.2];
+    assert.ok(canOccupy(p.x,p.y,p.height,solids,radius,.4,height),JSON.stringify(p));
+    assert.ok(Math.abs(supportHeight(p.x,p.y,p.height,solids,.4,-Infinity)-p.height)<.12,JSON.stringify(p));
+    assert.notEqual(nav.nearest(p),-1,JSON.stringify(p));
+  }
+  const path=[map.strikeEncounters[0].checkpointSpawns[0],harborPoint(28,42,1.5,'tide'),harborPoint(68,38,1.5,'tide'),
+    harborPoint(75,26,2.28,'pier'),harborPoint(98,27,7.5,'pier'),harborPoint(68,37,13.5,'pier'),
+    harborPoint(98,49,19.5,'pier')];
+  const house=harborPoint(96,99,19.5,'tuning'),stage=harborPoint(77,76,16,'mouth');
+  for(const deck of [harborPoint(97,79,19.5,'span'),harborPoint(104,79,15,'span')]){
+    const route=[...path,deck,house,stage];
+    for(let i=1;i<route.length;i++)assert.ok(nav.find(route[i-1],route[i]).length,JSON.stringify(route[i]));
+  }
+  const stair=solids.find(s=>s.id==='well-flight-two');
+  assert.equal(rayBox(stair.x+100,stair.y-5,0,1,stair,8,0),Infinity,'line of sight through open headroom beneath a flight');
+  assert.ok(Number.isFinite(rayBox(stair.x+100,stair.y-5,0,1,stair,12,0)),'the actual casing blocks a shot');
+  const rim=solids.find(s=>s.id==='casting-1-0'),cz=rim.y+rim.height/2;
+  assert.ok(rayBox(rim.x+rim.width/2,cz,1,0,rim,rim.bottom+.02,0)>140,'the bell mouth is hollow');
+  const line=map.harbor.tram;
+  for(const x of [line.x,line.freightX]){
+    const rocks=walls.filter(s=>s.section);
+    const at=tramMotion.profile(line,(172-line.startZ)/(line.endZ-line.startZ));
+    assert.ok(rocks.every(s=>rayBox(x*20,184*20,0,-1,s,at.height+5.9,0)===Infinity),'running gear and cables clear the rock');
+    assert.ok(rocks.some(s=>Number.isFinite(rayBox(x*20,184*20,0,-1,s,28.6,0))),'overhead stone stops a shot');
+  }
+});
 
 test('Warden targeted bursts warn before impact, can be dodged, and repeat by phase',()=>{
   const events=[],hits=[];
@@ -160,21 +241,130 @@ function aimAtInteraction(actor,interaction) {
     ((actor.height||0)+(actor.eyeHeight||1.84)),Math.max(.001,distance*.05))};
 }
 
-test('Endless PvE remains available without a playable strike',()=>{
-  assert.equal(lobbyModule.MODES.strike,undefined);
+test('The bels completes through the brake, the moving bridge, the two-note call and the final striker',t=>{
+  const run=runtimeFixture(t,{mapFactory:()=>createBelsMap(2)}),{game,io}=run;
+  t.after(()=>game.close());
+  const human=game.activePlayers.find(p=>p.id==='p1'),partner=game.activePlayers.find(p=>p.id==='p2');
+  const place=(x,z,h,zone)=>Object.assign(human,harborPoint(x,z,h,zone),{groundHeight:h,jumpStartedAt:null});
+  const clear=()=>{
+    if(game.strikeState.phase==='staging')run.advance(3000);
+    for(let i=0;i<9&&game.strikeState.phase==='combat';i++){
+      for(const p of game.activePlayers)if(p.isBot)p.alive=false;
+      run.advance(400);
+    }
+  };
+  const fire=target=>{
+    run.setNow(run.now()+2200);
+    run.handlers.shoot(aimAtInteraction(human,target));
+  };
+  const {bridge,brake,release,tram:line}=game.gameMap.harbor;
+  run.tick();
+  assert.equal(game.strikeState.encounterId,'breakwater-line');
+  place(line.x,line.startZ,line.startHeight,'outer-light');run.tick();run.advance(8000);
+  assert.equal(game.strikeState.aboard,1);assert.equal(game.strikeState.crew,2);
+  assert.equal(game.strikeState.tram,undefined,'the car waits for the other living passenger');
+  Object.assign(partner,harborPoint(line.x+1,line.startZ+1,line.startHeight,'outer-light'),{groundHeight:line.startHeight});
+  run.tick();
+  assert.equal(game.strikeState.phase,'transit');
+  const ride=game.strikeState.tram;
+  for(const [i,fraction] of [.19,.43,.68].entries()){
+    const at=ride.startedAt+line.gateMs+line.travelMs*fraction;
+    run.advance(at-run.now());
+    const pose=tramMotion.sample(line,ride,at);
+    assert.ok(Math.abs(human.y/20-pose.z)<.001&&Math.abs(partner.y/20-pose.z-1)<.001);
+    assert.ok(Math.abs(partner.height-pose.height)<.001);
+    assert.ok(Math.abs(supportHeight(human.x,human.y,human.height,game.gameMap.terrain,.4,-Infinity)-pose.height)<.001);
+    const bell=game.gameMap.signalBells.find(b=>b.channel===i+1);
+    run.handlers.shoot(aimAtInteraction(human,bell));
+    assert.deepEqual(game.strikeState.tram.signals,Array.from({length:i+1},(_,j)=>j+1),'a passenger can shoot each channel bell');
+  }
+  const step=(seq,dx,jump=false)=>run.handlers.playerUpdate({angle:human.angle,inputs:[{seq,dx,dy:0,dt:.04,jump,epoch:human.movementEpoch||0}]});
+  const oldX=human.x;step(1,1,true);run.advance(100);step(2,1);
+  assert.ok(human.x>oldX&&human.height>human.groundHeight,'walk and jump while descending on the cable');
+  run.advance(1100);
+  assert.ok(Math.abs(human.height-human.groundHeight)<.001);
+  const end=tramMotion.finishAt(line,ride);
+  run.advance(end-run.now());
+  assert.equal(game.strikeState.tram.arrived,true);assert.equal(game.strikeState.encounterId,'pilot-watch');
+  assert.ok(Math.abs(human.y/20-line.endZ)<.001&&partner.alive);
+  place(29.5,93.5,5.5,'quay');run.tick();run.advance(2500);
+  const firstShell=game.activePlayers.find(p=>p.botType==='shellback'&&p.alive);
+  assert.ok(firstShell?.shellOpenUntil>run.now(),'the three channel bells expose the quay defenders on landing');
+  clear();
+  assert.equal(game.strikeState.encounterId,'tidal-gallery');
+  assert.ok(game.strikeState.openedIds.includes('tide-screen'));
+  place(28,41,1.5,'tide');run.tick();clear();
+  assert.equal(game.strikeState.encounterId,'bridge-brake');
+  place(74,38,1.5,'pier');run.tick();
+  assert.equal(game.strikeState.objectiveKind,'destructible');
+  const defender=game.activePlayers.find(p=>p.alive&&p.strikeEncounterId==='bridge-brake');
+  assert.ok(defender);
+  place(98,49,19.5,'pier');
+  for(let i=0;i<4&&game.strikeState.encounterId==='bridge-brake';i++)fire(brake);
+  assert.ok(game.strikeState.openedIds.includes(bridge.releaseId),'a shot physically releases the brake');
+  assert.ok(game.activePlayers.includes(defender),'releasing the brake does not make a visible defender vanish');
+  const moving=game.gameMap.terrain.filter(s=>s.dynamicId===bridge.id);
+  assert.ok(moving.length>=2&&moving.every(s=>s.nonSolid));
+  place(97,59,19.5,'span');run.advance(bridge.travelMs-1);
+  assert.equal(game.strikeState.phase,'travel');
+  run.advance(1);
+  assert.ok(moving.every(s=>!s.nonSolid),'both decks become solid on the same tick');
+  assert.equal(game.strikeState.encounterId,'two-decks');assert.equal(game.strikeState.phase,'objective');
+  place(96,99,19.5,'tuning');run.tick();clear();
+  assert.equal(game.strikeState.objectiveId,'call-tenor');
+  const bell=id=>game.gameMap.signalBells.find(b=>b.id===id);
+  const ring=(b)=>{place(b.x/20-2.3,b.y/20,19.5,'tuning');fire(b);};
+  ring(bell('treble-signal'));run.tick();
+  assert.equal(game.strikeState.objectiveId,'call-tenor','the high note alone cannot skip the call');
+  ring(bell('tenor-signal'));assert.equal(game.strikeState.objectiveId,'answer-treble');
+  assert.equal(game.strikeState.objectiveBeacon.x,bell('treble-signal').x);
+  ring(bell('treble-signal'));assert.equal(game.strikeState.encounterId,'great-bell');
+  place(77,93,19.5,'mouth');run.tick();run.advance(1100);
+  const boss=game.activePlayers.find(p=>p.botType==='bellEater'&&p.alive);
+  assert.ok(boss);assert.equal(game.strikeState.bossId,boss.id);
+  assert.ok(!game.activePlayers.some(p=>p.strikeSpawnGroup==='north-rigging'));
+  boss.health=boss.maxHealth*.65;run.tick();
+  assert.ok(game.activePlayers.some(p=>p.alive&&p.strikeSpawnGroup==='north-rigging'));
+  clear();assert.equal(game.strikeState.objectiveKind,'destructible');
+  for(const [actor,owned] of [[human,[]],[partner,['shotgun_undertone']]]){
+    actor.accountUsername='harbor-test-'+actor.id;
+    usersByUsername.set(actor.accountUsername,{username:actor.accountUsername,currencies:{Coins:80},skins:{owned}});
+  }
+  t.mock.method(Math,'random',()=>.075);
+  place(66.3,88.2,19.5,'mouth');fire(release);
+  assert.equal(game.strikeState.phase,'complete');assert.equal(game.strikeState.reward.coins,600);
+  fire(release);run.tick();
+  const saved=JSON.parse(fs.readFileSync(path.join(strikeData,'users.json'),'utf8'));
+  for(const actor of [human,partner]){
+    const account=saved.find(u=>u.username===actor.accountUsername);
+    assert.equal(account.currencies.Coins,680);
+    assert.equal(account.skins.owned.filter(k=>k==='shotgun_undertone').length,1);
+    usersByUsername.delete(actor.accountUsername);
+  }
+  assert.deepEqual(game.strikeState.reward.skinDrops,{p1:'shotgun_undertone'});
+  assert.equal(io.events.filter(e=>e.name==='strikeSkinEarned').length,1);
+  assert.equal(io.events.filter(e=>e.name==='strikeComplete').length,1);
+  assert.ok(partner.alive);
+  assert.deepEqual(io.events.filter(e=>e.name==='strikeObjectiveDestroyed').map(e=>e.args[0].id),['brake-nest','great-release']);
+});
+
+test('the public activity list excludes strikes',()=>{
+  assert.equal(Object.hasOwn(lobbyModule.MODES,'strike'),false);
   assert.equal(lobbyModule.MODES.pve?.id,'pve');
 });
 
-test('the removed authored strike cannot launch through the match engine',t=>{
+test('the match engine rejects direct launches of disabled strikes',t=>{
   t.mock.method(global,'setInterval',()=>1);
   t.mock.method(global,'clearInterval',()=>{});
   const game=server.createGameServer(fakeIo(),{attachConnections:false});
   try {
     game.waitingPlayers.push(player('p1'));
-    game.handleStartGame({id:'p1',user:{username:'former-strike-lead'}},
-      {enableBots:true,strikeId:'red-vault'});
-    assert.equal(game.gameInProgress.status,false);
-    assert.equal(game.strikeState,null);
+    for(const strikeId of ['the-bels','red-vault']){
+      game.handleStartGame({id:'p1',user:{username:'former-strike-lead'}},{enableBots:true,strikeId});
+      assert.equal(game.gameInProgress.status,false);
+      assert.equal(game.strikeState,null);
+      assert.equal(game.waitingPlayers.length,1);
+    }
   } finally {game.close();}
 });
 
@@ -479,4 +669,136 @@ test('starting Endless PvE still owns floor state and never creates Strike state
     assert.ok(game.activePlayers.some(value=>value.isBot));
     tick();assert.notEqual(game.floorState.phase,undefined);
   } finally {game.close();}
+});
+
+test('a real quay signal intercepts rounds, exposes nearby shells and rearms independently', async t=>{
+  const {createBelsMap}=await import('../game/belsMap.js');
+  const {plateDamageScale}=await import('../game/harborCreatures.js');
+  const fixture=runtimeFixture(t,{humans:1,mapFactory:()=>createBelsMap()});
+  const {game,handlers,io}=fixture;
+  try {
+    const leader=game.activePlayers[0];
+    const line=game.gameMap.harbor.tram;
+    Object.assign(leader,harborPoint(line.x,line.startZ,line.startHeight,'outer-light'),{groundHeight:line.startHeight});
+    fixture.tick();fixture.advance(line.travelMs+2*line.gateMs);
+    Object.assign(leader,harborPoint(line.x,93.5,line.endHeight,'quay'),{groundHeight:line.endHeight});
+    fixture.tick();fixture.advance(2500);
+    const shell=game.activePlayers.find(p=>p.botType==='shellback');
+    assert.ok(shell,'the authored quay has a Shellback');
+    const bell=game.gameMap.signalBells.find(b=>b.id==='pilot-signal');
+    Object.assign(leader,{x:bell.x-25,y:bell.y,height:5.5,groundHeight:5.5,weapon:'pistol'});
+    const aim=aimAtInteraction(leader,bell);
+    const frontal={x:shell.x+20*Math.cos(shell.angle),y:shell.y+20*Math.sin(shell.angle)};
+    assert.equal(plateDamageScale(shell,frontal,fixture.now()),.34);
+    assert.equal(plateDamageScale(shell,{x:2*shell.x-frontal.x,y:2*shell.y-frontal.y},fixture.now()),1);
+    const ring=()=>handlers.shoot(aim);
+    ring();
+    assert.equal(plateDamageScale(shell,frontal,fixture.now()),1.35);
+    const shots=io.events.filter(e=>e.name==='shotFired');
+    assert.equal(shots.at(-1).args[0].hit,'wall');
+    assert.ok(Math.hypot(shots.at(-1).args[0].endX-bell.x,shots.at(-1).args[0].endY-bell.y)<14);
+    fixture.setNow(fixture.now()+650);ring();
+    assert.equal(io.events.filter(e=>e.name==='harborBell').length,1);
+    fixture.setNow(fixture.now()+6000);ring();
+    assert.equal(io.events.filter(e=>e.name==='harborBell').length,2);
+  } finally {game.close();}
+});
+
+test('the Bell Eater reaches a solo player on the elevated inspection gallery; its locked hook can be dodged',async t=>{
+  const {createBelsMap}=await import('../game/belsMap.js');
+  const fixture=runtimeFixture(t,{humans:1,mapFactory:()=>{
+    const layout=createBelsMap(1), bossRoom=layout.map.strikeEncounters.at(-1);
+    layout.map.strikeEncounters=[bossRoom];
+    layout.map.playerSpawns=[{x:77*20,y:94*20,height:19.5,zone:'mouth'}];
+    bossRoom.safeArrival=false;
+    return layout;
+  }});
+  const {game}=fixture;
+  try {
+    const human=game.activePlayers[0];
+    fixture.tick();fixture.advance(1250);
+    const boss=game.activePlayers.find(p=>p.botType==='bellEater');
+    assert.ok(boss?.boss);
+    assert.equal(game.strikeState.bossId,boss.id);
+    assert.equal(boss.harborAttack?.kind,'hook');
+    const initialHealth=human.health,attack=boss.harborAttack;
+    fixture.advance(attack.windup+attack.duration);
+    assert.ok(human.health<initialHealth,'hook connects from the lower sounding stage to the upper gallery');
+    assert.ok(boss.shellOpenUntil>fixture.now());
+    human.knockback=null;
+    Object.assign(human,{x:77*20,y:94*20});
+    fixture.advance(1800);
+    assert.equal(boss.harborAttack?.kind,'hook');
+    const second=boss.harborAttack;
+    human.x+=70;
+    const beforeDodge=human.health;
+    fixture.advance(second.windup+second.duration);
+    assert.ok(human.health>=beforeDodge,'leaving the warned line avoids the hook');
+  } finally {game.close();}
+});
+
+test('Rigging Skate dives toward its observed spot, damages once and clears its networked attack',async()=>{
+  const {tickHarborCreature}=await import('../game/harborCreatures.js');
+  const {playerFrame}=await import('../game/snapshots.js');
+  const bot={id:'skate',botType:'riggingSkate',x:0,y:0,height:0,hoverOffset:1.9,angle:0,botState:{}};
+  const player={id:'runner',alive:true,x:110,y:0,height:0};
+  const impacts=[], actions={
+    reachUntilWall:(_,d)=>d, canHit:()=>true,
+    flyTo:(x,y,hover)=>{Object.assign(bot,{x,y,hoverOffset:hover});return true;},
+    hit:p=>impacts.push(p.id),
+  };
+  tickHarborCreature(bot,player,[player],1000,actions);
+  const attack=playerFrame(bot).harborAttack;
+  assert.equal(attack.kind,'dive');
+  tickHarborCreature(bot,player,[player],1000+attack.windup-5,actions);
+  assert.equal(bot.x,0);
+  for(let i=1;i<=10;i++)
+    tickHarborCreature(bot,player,[player],1000+attack.windup+attack.duration*i/10,actions);
+  assert.deepEqual(impacts,['runner']);
+  assert.equal(playerFrame(bot).harborAttack,null);
+  assert.ok(playerFrame(bot).hoverOffset<1.89);
+});
+
+test('first-person shots at the visible eyes and shoulders hit every harbor species on its authored floor',async()=>{
+  const THREE=await import('three');
+  const {createBelsMap}=await import('../game/belsMap.js');
+  const {createHarborCreature,poseHarborCreature}=await import('../public/harborCreatures.mjs');
+  const {traceShot}=await import('../game/hitscan.js');
+  const {map,walls}=createBelsMap(1);
+  const cases=[
+    {type:'shellback',floor:5.5,x:37,z:77,from:[42,81],eye:[.36,.84,-1.07],shoulder:[-.64,1.04,-.49]},
+    {type:'riggingSkate',floor:5.5,x:46,z:84,hover:1.9,from:[50,87],eye:[.215,.55,-.60],shoulder:[-.597,.6696,-.0606]},
+    {type:'bellEater',floor:16,x:77,z:76,from:[82,80],eye:[.68,2.10,-2.02],shoulder:[-1.2,2.22,-.80]},
+  ];
+  for(const {type,floor,x,z,from,eye,shoulder,hover=0} of cases) {
+    const viewer={id:'runner',x:from[0]*20,y:from[1]*20,height:floor};
+    const bot={id:type,botType:type,alive:true,x:x*20,y:z*20,height:floor,hoverOffset:hover,
+      angle:Math.atan2(from[1]-z,from[0]-x)};
+    const presentation=createHarborCreature(type);
+    presentation.group.position.set(x,floor+hover,z);
+    presentation.group.rotation.y=-bot.angle-Math.PI/2;
+    presentation.group.updateMatrixWorld(true);
+    const origin=new THREE.Vector3(from[0],floor+1.84,from[1]);
+    const landmarks=[eye,shoulder];
+    if(presentation.plates.length)landmarks.push('open valve');
+    for(const location of landmarks) {
+      let landmark=location;
+      if(location==='open valve') {
+        const now=Date.now();bot.shellOpenUntil=now+3600;
+        for(let i=0;i<25;i++)poseHarborCreature(presentation,bot,now,0,0,.05,0);
+        presentation.group.updateMatrixWorld(true);
+        const plate=presentation.plates[2].hinge.children[0];
+        const point=new THREE.Vector3().fromBufferAttribute(plate.geometry.attributes.position,5*15+12);
+        landmark=presentation.group.worldToLocal(plate.localToWorld(point)).toArray();
+      }
+      const target=presentation.group.localToWorld(new THREE.Vector3(...landmark));
+      const ray=target.sub(origin).normalize();
+      const visual=new THREE.Raycaster(origin,ray).intersectObject(presentation.body);
+      assert.ok(visual.length,type+' sightline passes through the visible mesh at '+landmark.join(','));
+      const shot=traceShot(viewer,Math.atan2(ray.z,ray.x),walls,[bot],undefined,Math.asin(ray.y),map);
+      assert.equal(shot.targetId,type);
+      const distance=Math.hypot((shot.endX-viewer.x)*.05,(shot.endY-viewer.y)*.05,shot.endHeight-shot.height);
+      assert.ok(Math.abs(visual[0].distance-distance)<.72,type+' damage starts at its visible shell');
+    }
+  }
 });

@@ -25,6 +25,7 @@ function createShopRoutes({ io, activePlayers = [], getActivePlayers }) {
           user.skins.owned.includes(skin.key);
         const equipped =
           user.skins.equippedByWeapon[weaponKey] === skin.key;
+        if(skin.strikeDrop&&!owned)return;
         responseSkins.push({
           key: skin.key,
           weaponKey,
@@ -73,6 +74,7 @@ function createShopRoutes({ io, activePlayers = [], getActivePlayers }) {
       });
     }
 
+    if(skin.strikeDrop)return res.status(403).json({error:'This skin is a strike reward.'});
     const price =
       typeof skin.price === "number" && skin.price > 0
         ? skin.price
